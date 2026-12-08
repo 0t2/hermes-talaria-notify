@@ -9,6 +9,7 @@ VERSION = "0.1.0"
 PROTOCOL = 1
 DEFAULT_PORT = 8377
 CONNECTOR = "hermes-mobile-app-connector"
+CONNECTOR_MAJOR = 2  # plugin.yaml: requires_plugins ">=2.0,<3"
 
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 DEVICE_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
