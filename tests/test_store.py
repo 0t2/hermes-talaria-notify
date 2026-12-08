@@ -179,3 +179,53 @@ def test_registrations_from_many_threads_are_all_kept():
     assert store.agents() == dict({"shared": 8}, **{f"agent-{n}": 6 for n in range(8)})
     for n in range(8):
         assert sorted(store.devices(f"agent-{n}")) == [f"device-{m:04d}" for m in range(1, 12, 2)]
+
+
+def test_the_relay_token_is_made_once_and_kept_private(data_dir):
+    assert not (data_dir / "relay-token").exists()
+    token = store.relay_token()
+    assert len(token) >= 43 and all(ch.isalnum() or ch in "-_" for ch in token)  # 32 random bytes, safe in a path
+    assert (data_dir / "relay-token").read_text() == token
+    assert stat.S_IMODE(os.stat(data_dir / "relay-token").st_mode) == 0o600
+    written = os.stat(data_dir / "relay-token").st_mtime_ns
+    assert store.relay_token() == token and store.relay_token() == token
+    assert os.stat(data_dir / "relay-token").st_mtime_ns == written  # read, not written again
+
+
+def test_each_hermes_home_has_a_relay_token_of_its_own(tmp_path, monkeypatch):
+    first = store.relay_token()
+    monkeypatch.setenv("TALARIA_NOTIFY_DATA_DIR", str(tmp_path / "elsewhere"))
+    assert store.relay_token() != first
+
+
+@pytest.mark.parametrize("damaged", ["", "short", "has a space in the middle of what is otherwise long enough", "x" * 200, "caf\u00e9" * 10])
+def test_a_damaged_relay_token_is_made_anew(data_dir, damaged):
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "relay-token").write_text(damaged, encoding="utf-8")
+    token = store.relay_token()
+    assert token != damaged and len(token) >= 43 and store.relay_token() == token
+
+
+def test_many_threads_asking_first_get_the_same_relay_token(monkeypatch):
+    made = []
+    token_urlsafe = store.secrets.token_urlsafe
+    monkeypatch.setattr(store.secrets, "token_urlsafe", lambda n: (made.append(n), token_urlsafe(n))[1])
+    start, seen = threading.Barrier(16), []
+
+    def ask() -> None:
+        start.wait(10)
+        seen.append(store.relay_token())
+
+    threads = [threading.Thread(target=ask) for _ in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert len(seen) == 16 and len(set(seen)) == 1 and made == [32]
+
+
+def test_registering_does_not_change_the_relay_token():
+    token = store.relay_token()
+    store.put("default", "phone-0001", store.check_target(Device().target("https://ntfy.sh/upA"), allow_http=False))
+    store.remove("default", "phone-0001")
+    assert store.relay_token() == token

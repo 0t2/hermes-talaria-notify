@@ -10,8 +10,11 @@ import ipaddress
 import json
 import logging
 import os
+import re
+import secrets
 import socket
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -20,6 +23,8 @@ MAX_AGENTS = 64   # that hold a registration; a Hermes has a handful of profiles
 MAX_ENDPOINT_CHARS = 2048
 MAX_KINDS = 32
 FILENAME = "devices.json"
+TOKEN_FILENAME = "relay-token"
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 
 log = logging.getLogger("talaria-notify")
 
@@ -140,25 +145,60 @@ def _read_to_change(path: Path) -> dict:
     return {}
 
 
-def _change(change) -> dict:
-    """Read the file under an exclusive lock, apply `change`, write it back when it returns True."""
-    path = folder() / FILENAME
-    with open(str(path) + ".lock", "w") as lock:
+@contextmanager
+def _locked():
+    """One writer at a time, over every process that has the plugin loaded."""
+    with open(str(folder() / FILENAME) + ".lock", "w") as lock:
         try:
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
         except ImportError:  # Windows: one writer at a time is the common case there
             pass
+        yield
+
+
+def _write(path: Path, text: str) -> None:
+    """Private to the user, and on disk before it takes the old file's place."""
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(tmp, path)
+
+
+def _change(change) -> dict:
+    """Read the file under an exclusive lock, apply `change`, write it back when it returns True."""
+    path = folder() / FILENAME
+    with _locked():
         data = _read_to_change(path)
         if change(data):
-            tmp = path.with_name(FILENAME + ".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                json.dump(data, out)
-                out.flush()
-                os.fsync(out.fileno())  # on disk before it takes the old file's place
-            os.replace(tmp, path)
+            _write(path, json.dumps(data))
         return data
+
+
+def _token_in(path: Path) -> str | None:
+    try:
+        text = path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return None
+    return text if _TOKEN_RE.fullmatch(text) else None
+
+
+def relay_token() -> str:
+    """The secret part of the relay's address, in `relay-token` beside the registrations: made
+    once, by whichever process asks first, and the same for every process and profile after that.
+    Never to be logged or put in an answer other than the `relay_url` behind the sign-in."""
+    path = folder() / TOKEN_FILENAME
+    found = _token_in(path)
+    if found is None:
+        with _locked():
+            found = _token_in(path)  # another process may have made it meanwhile
+            if found is None:
+                found = secrets.token_urlsafe(32)
+                _write(path, found)
+    return found
 
 
 def devices(agent: str) -> dict:

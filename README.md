@@ -45,7 +45,11 @@ Run in a terminal, the install ends with a menu of the plugin's two settings. Ch
 
 Then, in Talaria on each device: Settings, Notifications, Real-time notifications. Once a device is registered, `hermes send -t push "test"` sends a notification through the whole path without calling a model.
 
-To update: `hermes plugins update talaria-notify`. Hermes 0.23.6 reloads the plugin by itself and says so; if it asks for a restart instead, run `hermes gateway restart` (and restart the dashboard, if you run one separately). To remove: turn real-time notifications off in the app first, then `hermes plugins remove talaria-notify`.
+To update: `hermes plugins update talaria-notify`. Hermes 0.23.6 reloads the plugin by itself and says so; if it asks for a restart instead, run `hermes gateway restart` (and restart the dashboard, if you run one separately).
+
+Updating from a copy installed before the relay's address carried a token (see [CHANGELOG.md](CHANGELOG.md)) always needs that restart, of the gateway and of a dashboard run separately: until then Hermes still hands the apps the old address, which the updated relay no longer answers. After the restart each profile has to be paired again. Talaria does that by itself the next time it syncs; opening the app, or turning real-time notifications off and on, does it at once. Until a device has done so, notifications arrive by the app's own check, a few minutes late.
+
+To remove: turn real-time notifications off in the app first, then `hermes plugins remove talaria-notify`.
 
 ### Let your Hermes set it up
 
@@ -106,10 +110,12 @@ Hermes finishes a scheduled job or a reply
 ```
 
 - The plugin listens on `127.0.0.1:8377` only. Nothing is opened to the network; it only makes outgoing requests.
-- That listener answers programs on the Hermes machine only. It refuses a request made by a web page (one with an `Origin`, or a `Host` other than `127.0.0.1:8377` or `localhost:8377`), and one that the plugin itself sent, so that a device's endpoint cannot lead a notification back in. It has no password: another program on the same machine, run by anyone, can still have a notification sent to your devices. It cannot read them.
+- That listener answers programs on the Hermes machine only. It refuses a request made by a web page (one with an `Origin`, or a `Host` other than `127.0.0.1:8377` or `localhost:8377`), and one that the plugin itself sent, so that a device's endpoint cannot lead a notification back in.
+- The address Hermes posts notifications to ends in a random token, made on first use and kept in `plugin-data/talaria-notify/relay-token`, readable by you only. A request without it gets `404`, so a program run by another user of the machine cannot have anything sent to your devices. Programs you run yourself can read that file, as they can read the rest of your Hermes home.
 - It forwards what the Hermes Mobile plugin sends without reading it, apart from the notification's kind. The text of a notification is already encrypted by Hermes with a key only your devices hold, and is encrypted once more for each device.
 - Which notifications exist, and when a job stays silent, is decided by the Hermes Mobile plugin, not here.
 - A device registers through routes behind your Hermes sign-in. The registrations are kept in `plugin-data/talaria-notify/devices.json` in your Hermes home, readable by you only. They hold each device's push endpoint and public key.
+- Deleting `relay-token` makes a new one. Every profile then has to be paired again, as after the update described under Install.
 - Logs name the push server's host and the result, never an endpoint, a key or any text.
 
 ## Limits

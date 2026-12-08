@@ -42,18 +42,21 @@ def test_register_list_and_remove(client):
     phone, tablet = Device(), Device()
     answer = client.put(f"{BASE}/default/devices/phone-0001", json=phone.target("https://ntfy.sh/upSECRET"))
     assert answer.status_code == 200
-    assert answer.json() == {"devices": 1, "relay_url": "http://127.0.0.1:8377/p/default"}
+    token = client.module.store.relay_token()
+    assert len(token) >= 32
+    assert answer.json() == {"devices": 1, "relay_url": f"http://127.0.0.1:8377/p/default/{token}"}
     assert client.put(f"{BASE}/default/devices/tablet-001", json=tablet.target("https://ntfy.sh/upB", kinds=["delivery"])).json()["devices"] == 2
 
     status = client.get(f"{BASE}/default/status")
     assert status.status_code == 200
     body = status.json()
-    assert body["protocol"] == 1 and body["relay_url"] == "http://127.0.0.1:8377/p/default"
+    assert body["protocol"] == 1 and body["relay_url"] == f"http://127.0.0.1:8377/p/default/{token}"
     assert body["relay"] == {"listening": False, "version": None, "restart_needed": False}
     assert [(d["id"], d["host"], d["kinds"]) for d in body["devices"]] == [("phone-0001", "ntfy.sh", None), ("tablet-001", "ntfy.sh", ["delivery"])]
     assert "upSECRET" not in status.text and phone.target("x")["auth"] not in status.text
 
-    assert client.get(f"{BASE}/alice/status").json()["devices"] == []
+    alice = client.get(f"{BASE}/alice/status").json()
+    assert alice["devices"] == [] and alice["relay_url"] == f"http://127.0.0.1:8377/p/alice/{token}"
     assert client.delete(f"{BASE}/default/devices/phone-0001").json() == {"devices": 1}
     assert client.delete(f"{BASE}/default/devices/tablet-001").json() == {"devices": 0}
 
@@ -84,6 +87,13 @@ def test_a_bad_registration_says_which_rule_without_the_value(client):
     answer = client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("http://ntfy.lan/upSECRET"))
     assert answer.status_code == 400 and answer.json() == {"detail": "endpoint must be https"}
     assert client.put(f"{BASE}/default/devices/phone-0001", json=["not", "an", "object"]).status_code in (400, 422)
+
+
+def test_the_relay_address_fits_what_the_connector_was_seen_to_take(client):
+    """The Hermes Mobile plugin took a `relay_url` of 292 characters; it appends `/notify`."""
+    longest = client.get(f"{BASE}/{'a' * 64}/status").json()["relay_url"]
+    assert len(longest.replace(":8377/", ":65535/")) <= 160
+    assert "?" not in longest and not longest.endswith("/")
 
 
 def test_the_relay_itself_is_not_an_endpoint(client, monkeypatch):

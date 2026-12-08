@@ -17,7 +17,7 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
   "protocol": 1,
   "version": "0.1.0",
   "relay": {"listening": true, "version": "0.1.0", "restart_needed": false},
-  "relay_url": "http://127.0.0.1:8377/p/default",
+  "relay_url": "http://127.0.0.1:8377/p/default/Zq3…",
   "allow_http_endpoints": false,
   "devices": [
     {"id": "…", "host": "ntfy.sh", "registered_at": 1796800000, "kinds": null,
@@ -27,6 +27,8 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 ```
 
 `last` is the latest push to that device since the relay started, or `null`. `restart_needed` is true after an update until the dashboard or gateway restarts.
+
+`relay_url` is `http://127.0.0.1:<port>/p/<agent>/<token>`, at most 160 characters. Hand it to the Hermes Mobile plugin as it is and do not take it apart: the last part is a secret the plugin made for this Hermes, and the relay answers `404` to a path without it. Keep it out of logs. It changes when the port is changed or the token is made anew; a profile whose pairing holds another address than the one status gives now is to be paired again (step 4 below).
 
 ### `PUT agents/{agent}/devices/{device_id}`
 

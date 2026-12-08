@@ -46,6 +46,7 @@ def relay_base() -> str:
     return f"http://127.0.0.1:{port()}"
 
 
-def relay_url(agent: str) -> str:
-    """What a device pairs the agent's profile with, through the Hermes Mobile plugin's /pair."""
-    return f"{relay_base()}/p/{agent}"
+def relay_url(agent: str, token: str) -> str:
+    """What a device pairs the agent's profile with, through the Hermes Mobile plugin's /pair.
+    `token` is `store.relay_token()`: the relay answers 404 to a path without it."""
+    return f"{relay_base()}/p/{agent}/{token}"

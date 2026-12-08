@@ -86,6 +86,13 @@ def test_a_relay_in_another_process_passes(relay_up, capsys):
     assert relay_line(capsys) == f"ok    relay listening on {settings.relay_base()} (pid 1)"
 
 
+def test_the_output_never_holds_the_relay_token(relay_up, capsys):
+    from talaria_notify import store
+    token = store.relay_token()
+    cli.doctor(True, True, "2.0.2")
+    assert token not in capsys.readouterr().out
+
+
 def test_no_relay_fails(monkeypatch, capsys):
     monkeypatch.setattr(cli, "ask_relay", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_webapp_enabled", lambda: None)

@@ -1,13 +1,14 @@
 """The loopback relay the Hermes Mobile plugin posts to.
 
-A profile is paired with `http://127.0.0.1:<port>/p/<agent>`; the plugin then posts every
-notification to `/p/<agent>/notify`. The body is forwarded as it is, encrypted once more for each
-device registered for that agent. The relay never reads it beyond its kind.
+A profile is paired with `http://127.0.0.1:<port>/p/<agent>/<token>`; the plugin then posts every
+notification to `/p/<agent>/<token>/notify`. The body is forwarded as it is, encrypted once more
+for each device registered for that agent. The relay never reads it beyond its kind.
 
-Loopback is shared with every program on the machine and with the pages of its browsers, so the
-relay takes no request a browser made (one with an `Origin`, or a `Host` that is not this
-address) and none that a relay sent: an endpoint that leads back here would otherwise have each
-notification send itself again without end.
+Loopback is shared with every program on the machine and with the pages of its browsers. The
+token (`store.relay_token`) is what a caller has to know: a path without it is answered 404, as
+if nothing were there. The relay also takes no request a browser made (one with an `Origin`, or
+a `Host` that is not this address) and none that a relay sent: an endpoint that leads back here
+would otherwise have each notification send itself again without end.
 
 Every process that loads the plugin tries to own the port; the ones that cannot keep trying, so
 the relay comes back when its owner exits. It serves every profile: the registrations live in the
@@ -15,6 +16,7 @@ root Hermes home.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -120,6 +122,14 @@ class Relay:
         status = "sent" if "sent" in outcomes else "retrying" if "retrying" in outcomes else "failed"
         return {"status": status, "devices": len(targets), "sent": outcomes.count("sent")}
 
+    def knows(self, token: str) -> bool:
+        """Whether `token` is the one in the paired address. Compared in constant time."""
+        try:
+            return hmac.compare_digest(token.encode(), store.relay_token().encode())
+        except Exception as error:
+            log.warning("could not read the relay token: %s", type(error).__name__)
+            return False
+
     def status(self) -> dict:
         with self._lock:
             return {"status": "ok", "name": settings.NAME, "version": settings.VERSION,
@@ -216,9 +226,10 @@ class Relay:
                     return
                 body = self.rfile.read(length) if length else b""
                 parts = self.path.split("?")[0].strip("/").split("/")
-                if len(parts) != 3 or parts[0] != "p" or not settings.AGENT_RE.fullmatch(parts[1]):
+                if (len(parts) != 4 or parts[0] != "p" or not settings.AGENT_RE.fullmatch(parts[1])
+                        or not relay.knows(parts[2])):
                     self._answer(404, {"status": "not_found"})
-                elif parts[2] != "notify":
+                elif parts[3] != "notify":
                     # Live Activity snapshots and device wakes: nothing on Android reads them.
                     self._answer(200, {"status": "ignored"})
                 else:
