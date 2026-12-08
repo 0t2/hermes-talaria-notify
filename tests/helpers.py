@@ -1,6 +1,7 @@
 """A device's keys, the receiving side of RFC 8291, and a push server that answers as told."""
 import base64
 import os
+import socket
 import struct
 import threading
 import time
@@ -85,3 +86,49 @@ class PushServer:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+
+
+def lock_away(path) -> None:
+    """Leave `path` there and impossible to open: a file without permissions, or for root, who
+    may read any file, a directory in its place."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.geteuid() == 0:
+        path.unlink(missing_ok=True)
+        path.mkdir()
+    else:
+        path.touch()
+        path.chmod(0)
+
+
+class RawServer:
+    """Hands every connection to `serve(connection)` on a thread of its own: for a server that
+    does not behave, such as one that never answers."""
+
+    def __init__(self, serve=lambda connection: time.sleep(30)):
+        self.listener = socket.socket()
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(16)
+        self.port = self.listener.getsockname()[1]
+        self.connections: list[socket.socket] = []
+
+        def accept():
+            while True:
+                try:
+                    connection, _ = self.listener.accept()
+                except OSError:
+                    return
+                self.connections.append(connection)
+                threading.Thread(target=serve, args=(connection,), daemon=True).start()
+
+        threading.Thread(target=accept, daemon=True).start()
+
+    def url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def close(self):
+        for held in [self.listener, *self.connections]:
+            try:
+                held.close()
+            except OSError:
+                pass

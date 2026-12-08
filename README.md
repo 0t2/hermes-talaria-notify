@@ -49,7 +49,7 @@ To update: `hermes plugins update talaria-notify`. Hermes 0.23.6 reloads the plu
 
 Updating from a copy installed before the relay's address carried a token (see [CHANGELOG.md](CHANGELOG.md)) always needs that restart, of the gateway and of a dashboard run separately: until then Hermes still hands the apps the old address, which the updated relay no longer answers. After the restart each profile has to be paired again. Talaria does that by itself the next time it syncs; opening the app, or turning real-time notifications off and on, does it at once. Until a device has done so, notifications arrive by the app's own check, a few minutes late.
 
-To remove: turn real-time notifications off in the app first, then `hermes plugins remove talaria-notify`.
+To remove: turn real-time notifications off in the app first, then `hermes plugins remove talaria-notify`, then restart Hermes (`hermes gateway restart`, and a dashboard run separately). The plugin stops listening when Hermes unloads it; the restart makes sure of it on a Hermes that does not. What stays behind is `plugin-data/talaria-notify/` in the root Hermes home: `devices.json` (each device's push endpoint and public key), `relay-token`, and a `devices.json.lock` (plus `devices.json.corrupt` if the file was ever damaged). Delete the folder once the plugin is gone. The app comes first because a profile that is still paired keeps the relay's address in Hermes, where nothing answers any more.
 
 ### Let your Hermes set it up
 
@@ -110,8 +110,9 @@ Hermes finishes a scheduled job or a reply
 ```
 
 - The plugin listens on `127.0.0.1:8377` only. Nothing is opened to the network; it only makes outgoing requests.
-- That listener answers programs on the Hermes machine only. It refuses a request made by a web page (one with an `Origin`, or a `Host` other than `127.0.0.1:8377` or `localhost:8377`), and one that the plugin itself sent, so that a device's endpoint cannot lead a notification back in.
-- The address Hermes posts notifications to ends in a random token, made on first use and kept in `plugin-data/talaria-notify/relay-token`, readable by you only. A request without it gets `404`, so a program run by another user of the machine cannot have anything sent to your devices. Programs you run yourself can read that file, as they can read the rest of your Hermes home.
+- That listener answers programs on the Hermes machine only. It refuses a request made by a web page (one with an `Origin`, or a `Host` other than `127.0.0.1:8377` or `localhost:8377`), one that came through a proxy (`X-Forwarded-…`, `Forwarded` or `Via`), and one that the plugin itself sent, so that a device's endpoint cannot lead a notification back in. Do not put a proxy in front of it.
+- The address Hermes posts notifications to ends in a random token, made on first use and kept in `plugin-data/talaria-notify/relay-token`, readable by you only. A request without it gets `404`, so a program run by another user of the machine cannot have anything sent to your devices, and is not told which devices there are or how the pushes went. Programs you run yourself can read that file, as they can read the rest of your Hermes home.
+- This holds while Hermes holds the port. A program that listens on `127.0.0.1:8377` before Hermes does, or while the gateway is stopped, receives what Hermes posts there instead: the address with its token, and the notifications as Hermes encrypted them, which it cannot read. The plugin then says so in the log (`port 8377 is held by a program that does not answer as this plugin's relay`) and `doctor` fails. Any program on the machine can also keep the listener busy, so that notifications arrive late, by the app's own check. On a machine you share with people you do not trust, keep the gateway running, and look at `doctor` when notifications stop.
 - It forwards what the Hermes Mobile plugin sends without reading it, apart from the notification's kind. The text of a notification is already encrypted by Hermes with a key only your devices hold, and is encrypted once more for each device.
 - Which notifications exist, and when a job stays silent, is decided by the Hermes Mobile plugin, not here.
 - A device registers through routes behind your Hermes sign-in. The registrations are kept in `plugin-data/talaria-notify/devices.json` in your Hermes home, readable by you only. They hold each device's push endpoint and public key.
@@ -121,12 +122,15 @@ Hermes finishes a scheduled job or a reply
 ## Limits
 
 - **`ntfy.sh` has a daily message limit** for free use. Every notification counts once per device. When the limit is reached the plugin does not retry; the app's own check still brings the report later. To stay under it, choose in the app which kinds of notification a device receives, or run your own ntfy server.
+- **Not tried on Windows.** The listener takes the port for itself alone there, but nothing has been run on it.
 - **A profile cannot be paired with the official Hermes Mobile app at the same time.** Hermes keeps one relay address per profile.
 - **Under `plugins.isolation: host` there are no push notifications at all**, because the Hermes Mobile plugin itself cannot run there.
-- A push that could not be delivered is retried after 1, 2 and 4 seconds, then dropped.
+- One attempt to reach a push server is given 10 seconds. An attempt that failed in a way that may pass (no connection, no answer in time, `408`, `5xx`) is followed by up to three more, 1, 2 and 4 seconds after the one before failed; then the notification is dropped for that device. A server that answers with an error is thus given up on after about 7 seconds, one that does not answer at all after about 47. Retries run apart from first attempts and from each other, four at a time.
+- ntfy answers `507` for a device whose ntfy app is not connected to it (uninstalled, or not yet set up). That is not retried, and the registration is kept.
+- A device that five notifications in a row did not reach is tried once every 15 minutes instead of every time, until a push goes through; the status route says so and `doctor` notes it. After 30 days without a success its registration is removed, as it is at once when the push server says the endpoint is gone (`404`, `410`). The app registers again by itself the next time it syncs.
 - A notification too long for one push (about 4 KB) is replaced by a short note without its text. Talaria shows nothing for that note; its own check brings the report later.
 - At most 16 devices per profile, and 64 profiles with devices.
-- If `devices.json` is ever damaged, the plugin keeps it as `devices.json.corrupt` beside the new one instead of writing over it, and says so in the log. The devices in it have to turn real-time notifications off and on again.
+- If `devices.json` is ever damaged, nothing is forwarded, the log says so at every notification and `doctor` fails. The next device to register starts a new file; the plugin keeps the old one as `devices.json.corrupt` beside it instead of writing over it. The devices in it have to turn real-time notifications off and on again. A `devices.json` or `relay-token` that cannot be opened (its owner or permissions changed) is left as it is and reported the same way: put the permissions right, nothing has to be paired again.
 
 ## Settings
 
@@ -138,6 +142,8 @@ In `config.yaml` of the root Hermes home, under `plugins.entries.talaria-notify.
 | `allow_http_endpoints` | `false` | Also send to `http://` endpoints: a self-hosted ntfy without TLS |
 
 With `ntfy.sh` there is nothing to set: its endpoints are `https://` already, and Hermes needs no certificate for this plugin.
+
+Restart Hermes after changing `port`: the listener moves only then, and the apps pair again with the new address at their next sync. `allow_http_endpoints` is read at every send: turned off, the plugin stops sending to the `http://` endpoints that registered while it was on. A setting that cannot be used (a port outside 1024 to 65535, a configuration that cannot be read) gives way to the default, and `doctor` fails until it is put right.
 
 ## Your own ntfy server on Tailscale
 
@@ -212,8 +218,10 @@ The routes and the message format are in [docs/protocol.md](docs/protocol.md).
 ## Development
 
 ```sh
-python -m pytest        # needs pytest and cryptography; the route tests also need fastapi and httpx
+python -m pytest --no-skips    # needs pytest, cryptography, fastapi and httpx; without the last two the route tests are skipped
 ```
+
+Every pull request runs the same on GitHub (`.github/workflows/test.yml`).
 
 See [AGENTS.md](AGENTS.md) for what must stay true when changing the code.
 

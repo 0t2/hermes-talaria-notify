@@ -6,6 +6,8 @@ serve all of them. No relative imports: the dashboard routes load this file by p
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -22,9 +24,15 @@ MAX_DEVICES = 16  # per agent
 MAX_AGENTS = 64   # that hold a registration; a Hermes has a handful of profiles
 MAX_ENDPOINT_CHARS = 2048
 MAX_KINDS = 32
+QUIET_AFTER_FAILURES = 5           # notifications in a row that did not reach a device
+PROBE_SECONDS = 15 * 60            # how often such a device is still tried
+FORGET_AFTER_SECONDS = 30 * 86400  # failing for this long, a registration is removed
+OK_WRITE_SECONDS = 3600            # `last_ok_at` is written at most this often
 FILENAME = "devices.json"
 TOKEN_FILENAME = "relay-token"
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+_P256DH_RE = re.compile(r"[A-Za-z0-9_-]{87}=?")  # 65 bytes
+_AUTH_RE = re.compile(r"[A-Za-z0-9_-]{22}={0,2}")  # 16 bytes
 
 log = logging.getLogger("talaria-notify")
 
@@ -33,8 +41,29 @@ class TargetError(ValueError):
     """A registration that cannot be stored. The message never repeats the value."""
 
 
+class Unreadable(OSError):
+    """`devices.json` or `relay-token` is there and cannot be used. Not the same as a file that
+    is not there: nothing is made in its place. The message names the file, never what it holds."""
+
+
+class Damaged(Unreadable):
+    """The file opens and does not hold what it should."""
+
+
 def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _on_curve(public: bytes) -> bool:
+    try:
+        from cryptography.hazmat.primitives.asymmetric import ec
+    except ImportError:  # `doctor` says so; nothing can be sent without it either way
+        return True
+    try:
+        ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_this_machine(host: str) -> bool:
@@ -64,8 +93,8 @@ def check_target(target: object, *, allow_http: bool, relay_port: int | None = N
     endpoint, p256dh, auth = target.get("endpoint"), target.get("p256dh"), target.get("auth")
     if not isinstance(endpoint, str) or not endpoint or len(endpoint) > MAX_ENDPOINT_CHARS:
         raise TargetError("endpoint missing or too long")
-    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in endpoint):
-        raise TargetError("endpoint has a space or control character")
+    if not endpoint.isascii() or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in endpoint):
+        raise TargetError("endpoint has a space, a control character or one outside ASCII")
     try:
         parts = urlsplit(endpoint)
         host = parts.hostname
@@ -78,13 +107,14 @@ def check_target(target: object, *, allow_http: bool, relay_port: int | None = N
         raise TargetError("endpoint host missing or carries credentials")
     if relay_port is not None and (port or (443 if parts.scheme == "https" else 80)) == relay_port and _is_this_machine(host):
         raise TargetError("endpoint is this plugin's own relay")
-    try:
-        public, secret = _unb64(str(p256dh or "")), _unb64(str(auth or ""))
-    except Exception:
-        raise TargetError("keys are not base64url") from None
-    if len(public) != 65 or public[0] != 4 or len(secret) != 16:
-        raise TargetError("keys have the wrong length")
-    checked = {"endpoint": endpoint, "p256dh": str(p256dh).rstrip("="), "auth": str(auth).rstrip("=")}
+    # The exact form first: the decoder skips what is not base64, and what is stored is the text.
+    if not isinstance(p256dh, str) or not isinstance(auth, str) \
+            or not _P256DH_RE.fullmatch(p256dh) or not _AUTH_RE.fullmatch(auth):
+        raise TargetError("keys are not base64url of the right length")
+    public = _unb64(p256dh.rstrip("="))
+    if public[0] != 4 or not _on_curve(public):
+        raise TargetError("p256dh is not a public key")
+    checked = {"endpoint": endpoint, "p256dh": p256dh.rstrip("="), "auth": auth.rstrip("=")}
     kinds = target.get("kinds")
     if kinds is not None:
         if (not isinstance(kinds, list) or len(kinds) > MAX_KINDS
@@ -119,30 +149,32 @@ def folder() -> Path:
 
 
 def _read(path: Path) -> dict:
-    """The file's content; {} when it is missing, unreadable or damaged."""
+    """The file's content; {} when there is no file. Raises Unreadable when it is there and
+    cannot be opened, Damaged when it does not hold the registrations."""
     try:
-        data = json.loads(path.read_bytes())
-    except (OSError, ValueError):
+        raw = path.read_bytes()
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except OSError as error:
+        raise Unreadable(f"{path.name} cannot be opened ({type(error).__name__})") from None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Damaged(f"{path.name} is damaged")
+    return data
 
 
 def _read_to_change(path: Path) -> dict:
     """As `_read`, for a writer: a file that is there and cannot be read is not written over.
     A damaged one is kept beside it as `devices.json.corrupt`; one that cannot be opened raises."""
     try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
+        return _read(path)
+    except Damaged:
+        os.replace(path, path.with_name(FILENAME + ".corrupt"))
+        log.warning("%s was damaged and is kept as %s.corrupt; the devices in it have to register again", FILENAME, FILENAME)
         return {}
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        data = None
-    if isinstance(data, dict):
-        return data
-    os.replace(path, path.with_name(FILENAME + ".corrupt"))
-    log.warning("%s was damaged and is kept as %s.corrupt; the devices in it have to register again", FILENAME, FILENAME)
-    return {}
 
 
 @contextmanager
@@ -179,9 +211,16 @@ def _change(change) -> dict:
 
 
 def _token_in(path: Path) -> str | None:
+    """The token the file holds; None when there is no file, or no token in it. Raises Unreadable
+    when the file is there and cannot be opened: a new token unpairs every profile, which is not
+    the answer to a fault that may pass."""
     try:
         text = path.read_text(encoding="ascii").strip()
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise Unreadable(f"{path.name} cannot be opened ({type(error).__name__})") from None
+    except ValueError:
         return None
     return text if _TOKEN_RE.fullmatch(text) else None
 
@@ -189,26 +228,35 @@ def _token_in(path: Path) -> str | None:
 def relay_token() -> str:
     """The secret part of the relay's address, in `relay-token` beside the registrations: made
     once, by whichever process asks first, and the same for every process and profile after that.
-    Never to be logged or put in an answer other than the `relay_url` behind the sign-in."""
+    Never to be logged or put in an answer other than the `relay_url` behind the sign-in.
+    Raises Unreadable when the file cannot be opened."""
     path = folder() / TOKEN_FILENAME
     found = _token_in(path)
     if found is None:
         with _locked():
             found = _token_in(path)  # another process may have made it meanwhile
             if found is None:
+                if path.exists():
+                    log.warning("%s held no token and is made anew; every profile has to be paired again", TOKEN_FILENAME)
                 found = secrets.token_urlsafe(32)
                 _write(path, found)
     return found
 
 
+def status_key() -> str:
+    """What the plugin's own parts show the relay to be told how the pushes went. Made from the
+    token, so that asking never hands the token itself to whatever program holds the port."""
+    return hmac.new(relay_token().encode(), b"talaria-notify status", hashlib.sha256).hexdigest()
+
+
 def devices(agent: str) -> dict:
-    """device id -> registration, for one agent."""
+    """device id -> registration, for one agent. Raises Unreadable."""
     found = _read(folder() / FILENAME).get(agent)
     return found if isinstance(found, dict) else {}
 
 
 def agents() -> dict:
-    """agent -> number of devices."""
+    """agent -> number of devices. Raises Unreadable."""
     return {agent: len(found) for agent, found in _read(folder() / FILENAME).items() if isinstance(found, dict) and found}
 
 
@@ -239,3 +287,54 @@ def remove(agent: str, device_id: str, *, endpoint: str | None = None) -> int:
             del data[agent]
         return True
     return len(_change(change).get(agent, {}))
+
+
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def failing(target: dict) -> bool:
+    """Whether the last QUIET_AFTER_FAILURES notifications in a row did not reach this device.
+    Such a device is tried once every PROBE_SECONDS, without retries, until a push goes through."""
+    return _count(target.get("failures")) >= QUIET_AFTER_FAILURES
+
+
+def resting(target: dict) -> bool:
+    """Whether this device is left out for now: failing, and tried less than PROBE_SECONDS ago."""
+    return failing(target) and 0 <= time.time() - _count(target.get("failed_at")) < PROBE_SECONDS
+
+
+def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
+    """Keep how the pushes to a registration end: `last_ok_at`, and while they fail `failures`
+    (notifications in a row), `failing_since` and `failed_at`. A success is written when it ends
+    a run of failures, otherwise at most once in OK_WRITE_SECONDS. A registration that has failed
+    for FORGET_AFTER_SECONDS is removed, and True returned. One that holds another endpoint by
+    now (the device registered again) is left alone."""
+    removed = False
+
+    def change(data: dict) -> bool:
+        nonlocal removed
+        mine = data.get(agent)
+        entry = mine.get(device_id) if isinstance(mine, dict) else None
+        if not isinstance(entry, dict) or entry.get("endpoint") != endpoint:
+            return False
+        now = int(time.time())
+        if ok:
+            if "failures" not in entry and now - _count(entry.get("last_ok_at")) < OK_WRITE_SECONDS:
+                return False
+            for key in ("failures", "failing_since", "failed_at"):
+                entry.pop(key, None)
+            entry["last_ok_at"] = now
+            return True
+        entry["failures"] = _count(entry.get("failures")) + 1
+        entry["failing_since"] = _count(entry.get("failing_since")) or now
+        entry["failed_at"] = now
+        if now - entry["failing_since"] >= FORGET_AFTER_SECONDS:
+            del mine[device_id]
+            if not mine:
+                del data[agent]
+            removed = True
+        return True
+
+    _change(change)
+    return removed

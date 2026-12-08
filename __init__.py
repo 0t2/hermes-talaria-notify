@@ -16,9 +16,18 @@ log = logging.getLogger(NAME)
 def register(ctx) -> None:
     try:
         from . import relay
-        relay.start()
+        started = relay.start()
     except Exception:
         log.exception("the relay did not start; notifications fall back to the apps' own checks")
+    else:
+        try:
+            # Turned off or removed while Hermes runs, the plugin must stop listening and sending.
+            # A Hermes without this hook stops the relay when its process ends.
+            on_unload = getattr(ctx, "on_unload", None)
+            if callable(on_unload):
+                on_unload(started.stop)
+        except Exception:
+            log.exception("the relay will not stop when the plugin is unloaded, only when Hermes restarts")
     try:
         from . import cli
         cli.register(ctx)

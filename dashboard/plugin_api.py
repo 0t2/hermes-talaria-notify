@@ -31,6 +31,31 @@ cli = importlib.import_module(f"{_PACKAGE}.cli")
 router = APIRouter()
 
 
+def _relay_url(agent: str) -> str:
+    try:
+        return settings.relay_url(agent, store.relay_token())
+    except store.Unreadable as error:  # names the file and what is wrong with it, nothing it holds
+        raise HTTPException(500, str(error)) from None
+
+
+def _registered(agent: str) -> tuple[dict, str]:
+    """The agent's registrations, and "ok", "damaged" or "unreadable" for the file they are in."""
+    try:
+        return store.devices(agent), "ok"
+    except store.Damaged:
+        return {}, "damaged"
+    except store.Unreadable:
+        return {}, "unreadable"
+
+
+def _device(device_id: str, target: dict, last: dict) -> dict:
+    return {"id": device_id, "host": store.host_of(target), "registered_at": target.get("registered_at"),
+            "kinds": target.get("kinds"), "last": last.get(device_id),
+            # How the pushes have gone for longer than the relay has run: see docs/protocol.md.
+            "last_ok_at": target.get("last_ok_at"), "failures": target.get("failures", 0),
+            "failing_since": target.get("failing_since"), "resting": store.resting(target)}
+
+
 def _names(agent: str, device_id: str | None = None) -> None:
     if not settings.AGENT_RE.fullmatch(agent):
         raise HTTPException(400, "agent: not a profile name")
@@ -45,17 +70,21 @@ def status(agent: str):
     relay = cli.ask_relay()
     relay_ok = bool(relay) and relay.get("name") == settings.NAME
     last = ((relay or {}).get("last") or {}).get(agent, {}) if relay_ok else {}
-    devices = [{"id": device_id, "host": store.host_of(target), "registered_at": target.get("registered_at"),
-                "kinds": target.get("kinds"), "last": last.get(device_id)} for device_id, target in sorted(store.devices(agent).items())]
+    registered, registrations = _registered(agent)
     return {
         "protocol": settings.PROTOCOL,
         "version": settings.VERSION,
+        "build": settings.BUILD,
         "relay": {"listening": relay_ok, "version": relay.get("version") if relay_ok else None,
+                  "build": relay.get("build") if relay_ok else None,
                   # The routes are replaced only when the dashboard or gateway restarts; the relay at once.
-                  "restart_needed": relay_ok and relay.get("version") != settings.VERSION},
-        "relay_url": settings.relay_url(agent, store.relay_token()),
+                  # The version does not tell two copies apart (Hermes installs the repository's HEAD).
+                  "restart_needed": relay_ok and (relay.get("version"), relay.get("build")) != (settings.VERSION, settings.BUILD)},
+        "relay_url": _relay_url(agent),
         "allow_http_endpoints": settings.allow_http_endpoints(),
-        "devices": devices,
+        "registrations": registrations,
+        "devices": [_device(device_id, target, last) for device_id, target in sorted(registered.items())
+                    if isinstance(target, dict)],
     }
 
 
@@ -70,7 +99,7 @@ def put_device(agent: str, device_id: str, target: dict = Body(...)):
             target, allow_http=settings.allow_http_endpoints(), relay_port=settings.port()))
     except store.TargetError as error:
         raise HTTPException(400, str(error)) from None
-    return {"devices": count, "relay_url": settings.relay_url(agent, store.relay_token())}
+    return {"devices": count, "relay_url": _relay_url(agent)}
 
 
 @router.delete("/agents/{agent}/devices/{device_id}")
@@ -87,12 +116,17 @@ def test_device(agent: str, device_id: str):
     `sent` says the push server took it. The message has no sealed part, so an app that believes
     only what Hermes sealed shows nothing for it."""
     _names(agent, device_id)
-    target = store.devices(agent).get(device_id)
-    if target is None:
+    registered, registrations = _registered(agent)
+    if registrations != "ok":
+        raise HTTPException(500, f"the registrations are {registrations}")
+    target = registered.get(device_id)
+    if not isinstance(target, dict):
         raise HTTPException(404, "this device is not registered")
     body = json.dumps({"kind": "test", "title": "Talaria", "body": "Test notification",
                        "talaria": {"test": True, "sent_at": int(time.time())}}).encode()
     result = delivery.send(target, body)
     if result.gone:
         store.remove(agent, device_id, endpoint=target["endpoint"])
+    elif result.ok:
+        store.note(agent, device_id, target["endpoint"], True)  # a device that kept failing is back
     return {"sent": result.ok, "reason": result.reason, "host": store.host_of(target), "removed": result.gone}

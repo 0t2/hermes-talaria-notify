@@ -6,9 +6,11 @@ for each device registered for that agent. The relay never reads it beyond its k
 
 Loopback is shared with every program on the machine and with the pages of its browsers. The
 token (`store.relay_token`) is what a caller has to know: a path without it is answered 404, as
-if nothing were there. The relay also takes no request a browser made (one with an `Origin`, or
-a `Host` that is not this address) and none that a relay sent: an endpoint that leads back here
-would otherwise have each notification send itself again without end.
+if nothing were there, and `/status` tells how the pushes went only to the plugin's own parts,
+which show a key made from the token. The relay also takes no request a browser made (one with
+an `Origin`, or a `Host` that is not this address), none that came through a proxy, and none
+that a relay sent: an endpoint that leads back here would otherwise have each notification send
+itself again without end.
 
 Every process that loads the plugin tries to own the port; the ones that cannot keep trying, so
 the relay comes back when its owner exits. It serves every profile: the registrations live in the
@@ -20,6 +22,7 @@ import hmac
 import json
 import logging
 import os
+import socket
 import sys
 import threading
 import time
@@ -29,9 +32,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import delivery, settings, store
 
 RETRY_BIND_SECONDS = 5
+HANDOVER_TRIES = 8               # looks at the port a quarter of a second apart, for a hand-over
 MAX_REQUEST_BYTES = 64 * 1024
 FIRST_ATTEMPT_WAIT_SECONDS = 12  # the Hermes Mobile plugin gives up on us after 15
-REQUEST_TIMEOUT_SECONDS = 10     # for a caller to send its request, and to take the answer
+REQUEST_TIMEOUT_SECONDS = 10     # for a caller to send its whole request, and for any one read or write
 MAX_REQUESTS = 16                # handled at once; one more is answered 503
 SEND_WORKERS = 8                 # first attempts in flight, over all agents
 MAX_SENDS = 128                  # first attempts in flight or waiting for a worker
@@ -41,6 +45,22 @@ _BUSY = (b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\
 _HOLDER = "_talaria_notify_relay"  # on `sys`: how a newer copy in the same process finds this one
 
 log = logging.getLogger(settings.NAME)
+
+
+def _a_stranger_holds_the_port() -> bool:
+    """Says so in the log, and returns True, when a program that is not this plugin's relay
+    listens on the port. Another Hermes process that got there first answers as the relay."""
+    from . import cli
+    try:
+        socket.create_connection(("127.0.0.1", settings.port()), timeout=1).close()
+    except OSError:
+        return False  # nobody there any more: the next look takes the port
+    answer = cli.ask_relay("/health", timeout=2)
+    if answer is not None and answer.get("name") == settings.NAME:
+        return False
+    log.warning("port %s is held by a program that does not answer as this plugin's relay: no notification "
+                "is forwarded until it lets go of the port, or `port` is set to another one", settings.port())
+    return True
 
 
 class Relay:
@@ -56,16 +76,20 @@ class Relay:
         self._room = threading.BoundedSemaphore(MAX_SENDS)
         self._server: ThreadingHTTPServer | None = None
         self._stopping = False
+        self._gate = threading.Lock()  # `stop` and the listener agree on `_server` under it
 
     # -- outcomes ---------------------------------------------------------------------------
 
     def _note(self, agent: str, device_id: str, target: dict, result: delivery.Result, final: bool) -> None:
-        host = store.host_of(target)
-        if result.gone:
-            try:
+        host, removed = store.host_of(target), False
+        try:
+            if result.gone:
                 store.remove(agent, device_id, endpoint=target["endpoint"])
-            except Exception:
-                log.exception("could not remove a registration the push server no longer knows")
+                removed = True
+            elif result.ok or (final and result.counts):
+                removed = store.note(agent, device_id, target["endpoint"], result.ok)
+        except Exception as error:
+            log.warning("could not keep how a push ended (%s)", type(error).__name__)
         with self._lock:
             if result.ok:
                 self.sent += 1
@@ -73,19 +97,21 @@ class Relay:
                 self.failed += 1
             self.last.setdefault(agent, {})[device_id] = {
                 "at": int(time.time()), "ok": result.ok, "reason": result.reason, "host": host,
-                "retrying": not final, "removed": result.gone}
+                "retrying": not final, "removed": removed}
         if result.ok:
             log.info("sent to %s: %s", host, result.reason)
         else:
             log.warning("%s to %s: %s%s", "retrying" if not final else "failed", host, result.reason,
-                        " (registration removed)" if result.gone else "")
+                        " (registration removed)" if removed else "")
 
     def deliver(self, agent: str, body: bytes) -> dict:
         """Send `body` to every device of `agent`: one attempt each now, further ones in the background."""
         try:
             targets = store.devices(agent)
         except Exception as error:
-            log.warning("could not read the registrations: %s", type(error).__name__)
+            # An Unreadable names the file and what is wrong with it, nothing of what it holds.
+            log.warning("could not read the registrations: %s",
+                        error if isinstance(error, store.Unreadable) else type(error).__name__)
             return {"status": "failed", "reason": "registrations unreadable", "devices": 0}
         if not targets:
             return {"status": "failed", "reason": "no device is registered for this agent", "devices": 0}
@@ -93,20 +119,29 @@ class Relay:
         targets = {device_id: target for device_id, target in targets.items() if delivery.wanted(target, kind)}
         if not targets:
             return {"status": "skipped", "reason": "no device wants this kind", "devices": 0}
+        # A device that keeps failing is tried once in a while, not for every notification.
+        outcomes = ["failed" for target in targets.values() if store.resting(target)]
+        if len(outcomes) == len(targets):
+            return {"status": "failed", "reason": "every device failed too often and is tried again later",
+                    "devices": len(targets), "sent": 0}
 
         def first(device_id: str, target: dict) -> str:
             try:
                 result = delivery.send(target, body)
-                retrying = not result.ok and result.retry and self._retrier.add(agent, device_id, target, body)
+                retrying = (not result.ok and result.retry and not store.failing(target)
+                            and self._retrier.add(agent, device_id, target, body))
                 self._note(agent, device_id, target, result, final=not retrying)
                 return "sent" if result.ok else "retrying" if retrying else "failed"
             finally:
                 self._room.release()
 
-        attempts, outcomes = [], []
+        attempts = []
         for device_id, target in targets.items():
+            if store.resting(target):
+                continue
             if not self._room.acquire(blocking=False):
-                self._note(agent, device_id, target, delivery.Result(False, "too many sends are waiting"), final=True)
+                self._note(agent, device_id, target,
+                           delivery.Result(False, "too many sends are waiting", counts=False), final=True)
                 outcomes.append("failed")
                 continue
             try:
@@ -124,26 +159,38 @@ class Relay:
 
     def knows(self, token: str) -> bool:
         """Whether `token` is the one in the paired address. Compared in constant time."""
+        return self._same(token, store.relay_token)
+
+    def trusts(self, key: str) -> bool:
+        """Whether `key` is what the plugin's own parts show to be told how the pushes went."""
+        return self._same(key, store.status_key)
+
+    def _same(self, given: str, secret) -> bool:
         try:
-            return hmac.compare_digest(token.encode(), store.relay_token().encode())
+            return hmac.compare_digest(given.encode(), secret().encode())
         except Exception as error:
             log.warning("could not read the relay token: %s", type(error).__name__)
             return False
 
+    def identity(self) -> dict:
+        """What anyone on the machine may know: that the relay is here, and which copy it is."""
+        return {"status": "ok", "name": settings.NAME, "version": settings.VERSION, "build": settings.BUILD}
+
     def status(self) -> dict:
         with self._lock:
-            return {"status": "ok", "name": settings.NAME, "version": settings.VERSION,
-                    "protocol": settings.PROTOCOL, "pid": os.getpid(), "started_at": self.started_at,
-                    "sent": self.sent, "failed": self.failed, "waiting": self._retrier.waiting(),
-                    "last": json.loads(json.dumps(self.last))}
+            return dict(self.identity(), protocol=settings.PROTOCOL, pid=os.getpid(), started_at=self.started_at,
+                        sent=self.sent, failed=self.failed, waiting=self._retrier.waiting(),
+                        last=json.loads(json.dumps(self.last)))
 
     # -- the listener -----------------------------------------------------------------------
 
     def stop(self) -> None:
-        """Asked by a newer copy of the plugin in this process (an update without a restart)."""
-        self._stopping = True
+        """Asked by Hermes when it unloads the plugin, and by a newer copy of the plugin in this
+        process (an update without a restart). Safe to ask twice."""
+        with self._gate:
+            self._stopping = True
+            server = self._server
         self._pool.shutdown(wait=False)  # what was handed to it is still sent
-        server = self._server
         if server is not None:
             server.shutdown()
 
@@ -154,6 +201,15 @@ class Relay:
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True
+            allow_reuse_port = False  # one owner of the port, whatever the standard library's default
+            if os.name == "nt":
+                # SO_REUSEADDR lets a second program bind a port in use there; POSIX needs it to
+                # bind again at once after a restart.
+                allow_reuse_address = False
+
+                def server_bind(self) -> None:
+                    self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    super().server_bind()
 
             def process_request(self, request, client_address) -> None:
                 if not slots.acquire(blocking=False):
@@ -179,13 +235,46 @@ class Relay:
             server_version = f"{settings.NAME}/{settings.VERSION}"
             timeout = REQUEST_TIMEOUT_SECONDS
 
+            def setup(self) -> None:
+                super().setup()
+                # `timeout` starts again with every read. This ends the reading of a request that
+                # comes a byte at a time, so that it cannot hold one of the MAX_REQUESTS for good.
+                self._late = False
+                self._watch = threading.Timer(REQUEST_TIMEOUT_SECONDS, self._too_late)
+                self._watch.daemon = True
+                self._watch.start()
+
+            def _too_late(self) -> None:
+                self._late = True
+                try:
+                    self.connection.shutdown(socket.SHUT_RD)
+                except OSError:
+                    pass
+
+            def _arrived(self) -> bool:
+                """Whether the whole request came in time. Asked once it has been read."""
+                self._watch.cancel()
+                return not self._late
+
+            def send_error(self, *args, **kwargs) -> None:
+                if not self._late:  # what was cut off is not answered, like any caller that went silent
+                    super().send_error(*args, **kwargs)
+
+            def finish(self) -> None:
+                self._watch.cancel()
+                super().finish()
+
             def _refused(self) -> bool:
-                """Answers 403 to a request a browser made. A page anywhere can post to loopback,
-                and reach it under a name of its own (DNS rebinding); neither comes without an
-                `Origin` and with this address as `Host`. A caller that names no host is no browser."""
+                """Answers 403 to a request a browser made, or a proxy passed on. A page anywhere
+                can post to loopback, and reach it under a name of its own (DNS rebinding); neither
+                comes without an `Origin` and with this address as `Host`. A caller that names no
+                host is no browser. A proxy in front would make every caller a local one, and may
+                put this address in `Host` itself; it says so in the headers it adds."""
                 host = self.headers.get("Host")
                 here = self.server.server_address[1]
-                if self.headers.get("Origin") is None and (
+                proxied = any(name.lower() in ("forwarded", "via") or name.lower().startswith("x-forwarded-")
+                              for name in self.headers.keys())
+                if self.headers.get("Origin") is None and not proxied and (
                         host is None or host.strip().lower() in (f"127.0.0.1:{here}", f"localhost:{here}")):
                     return False
                 self._answer(403, {"status": "failed", "reason": "not a local caller"})
@@ -200,22 +289,30 @@ class Relay:
                 self.wfile.write(data)
 
             def do_GET(self) -> None:
-                if self._refused():
+                if not self._arrived() or self._refused():
                     return
                 if self.path == "/health":
-                    self._answer(200, {"status": "ok", "name": settings.NAME, "version": settings.VERSION})
+                    self._answer(200, relay.identity())
                 elif self.path == "/status":
-                    self._answer(200, relay.status())
+                    # How the pushes went (agents, devices, hosts, times) is for the plugin's own
+                    # parts. Anyone else is told what `/health` tells.
+                    scheme, _, key = (self.headers.get("Authorization") or "").partition(" ")
+                    trusted = scheme.lower() == "bearer" and relay.trusts(key.strip())
+                    self._answer(200, relay.status() if trusted else relay.identity())
                 else:
                     self._answer(404, {"status": "not_found"})
 
             def do_POST(self) -> None:
-                if self._refused():
+                if self._late or self._refused():
                     return
                 if (self.headers.get("User-Agent") or "").startswith(f"{settings.NAME}/"):
                     # A device's endpoint leads back here, straight or through a proxy. Not 404 or
                     # 5xx: the sender neither retries a 403 nor takes it for a forgotten endpoint.
                     self._answer(403, {"status": "failed", "reason": "sent by a relay"})
+                    return
+                if self.headers.get("Content-Length") is None:
+                    # A body sent in chunks would be read as empty, and an empty message forwarded.
+                    self._answer(411, {"status": "failed", "reason": "length required"})
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
@@ -225,6 +322,8 @@ class Relay:
                     self._answer(413, {"status": "failed", "reason": "request too large"})
                     return
                 body = self.rfile.read(length) if length else b""
+                if not self._arrived() or len(body) != length:
+                    return  # the caller stopped half-way: nothing is forwarded, nothing is said
                 parts = self.path.split("?")[0].strip("/").split("/")
                 if (len(parts) != 4 or parts[0] != "p" or not settings.AGENT_RE.fullmatch(parts[1])
                         or not relay.knows(parts[2])):
@@ -239,27 +338,34 @@ class Relay:
             def log_message(self, *args) -> None:
                 pass
 
-        waited = 0
+        waited, warned = 0, False
         while not self._stopping:
             try:
                 server = Server(("127.0.0.1", settings.port()), Handler)
             except OSError:
                 # Another process (or the copy being replaced) holds the port. Look again soon at
                 # first, for the hand-over; then at the pace of an owner that may exit some day.
-                time.sleep(0.25 if waited < 8 else RETRY_BIND_SECONDS)
+                time.sleep(0.25 if waited < HANDOVER_TRIES else RETRY_BIND_SECONDS)
                 waited += 1
+                # Past the hand-over, and then about once a minute until it has been said once.
+                if not warned and waited >= HANDOVER_TRIES and (waited - HANDOVER_TRIES) % 12 == 0 and not self._stopping:
+                    warned = _a_stranger_holds_the_port()
                 continue
-            self._server = server
-            log.info("relay listening on 127.0.0.1:%s (pid %s)", settings.port(), os.getpid())
+            with self._gate:
+                if self._stopping:  # asked to stop while it was taking the port
+                    server.server_close()
+                    break
+                self._server = server
+            log.info("relay listening on 127.0.0.1:%s (pid %s)", server.server_address[1], os.getpid())
             try:
                 server.serve_forever()
             finally:
                 self._server = None
                 server.server_close()
-            waited = 0
+            waited, warned = 0, False
 
 
-def start() -> None:
+def start() -> Relay:
     """Start this copy's relay, after asking an older copy in the same process to stop."""
     old = getattr(sys, _HOLDER, None)
     if old is not None:
@@ -270,3 +376,4 @@ def start() -> None:
     relay = Relay()
     setattr(sys, _HOLDER, relay)
     threading.Thread(target=relay.serve, name=settings.NAME, daemon=True).start()
+    return relay
