@@ -1,9 +1,12 @@
+import os
+import socket
 import sys
+import time
 import types
 
 import pytest
 
-from talaria_notify import cli, settings
+from talaria_notify import cli, relay as relay_module, settings
 
 
 @pytest.fixture
@@ -51,6 +54,50 @@ def test_a_missing_connector_says_install(relay_up, capsys):
 def test_an_unloaded_connector_that_cannot_be_looked_up_says_enable(relay_up, capsys):
     assert cli.doctor(False) == 1
     assert "hermes plugins enable" in connector_line(capsys)
+
+
+def relay_line(capsys) -> str:
+    return next(line for line in capsys.readouterr().out.splitlines() if settings.relay_base() in line)
+
+
+def test_a_relay_that_is_the_command_itself_fails(monkeypatch, capsys):
+    """Without a gateway, the command that asks holds the port: it loaded the plugin too."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    monkeypatch.setenv("TALARIA_NOTIFY_PORT", str(port))
+    monkeypatch.setattr(cli, "_webapp_enabled", lambda: None)
+    relay_module.start()
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline and cli.ask_relay() is None:
+            time.sleep(0.05)
+        assert cli.ask_relay()["pid"] == os.getpid()
+        assert cli.doctor(True, True, "2.0.2") == 1
+        line = relay_line(capsys)
+        assert line.startswith("FAIL  ") and "this command's own" in line and "gateway is not running" in line
+    finally:
+        getattr(sys, relay_module._HOLDER).stop()
+        delattr(sys, relay_module._HOLDER)
+
+
+def test_a_relay_in_another_process_passes(relay_up, capsys):
+    assert cli.doctor(True, True, "2.0.2") == 0
+    assert relay_line(capsys) == f"ok    relay listening on {settings.relay_base()} (pid 1)"
+
+
+def test_the_output_never_holds_the_relay_token(relay_up, capsys):
+    from talaria_notify import store
+    token = store.relay_token()
+    cli.doctor(True, True, "2.0.2")
+    assert token not in capsys.readouterr().out
+
+
+def test_no_relay_fails(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "ask_relay", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "_webapp_enabled", lambda: None)
+    assert cli.doctor(True, True, "2.0.2") == 1
+    assert "nothing answers as the relay" in relay_line(capsys)
 
 
 def hermes_home(monkeypatch, path):

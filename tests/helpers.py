@@ -3,7 +3,8 @@ import base64
 import os
 import struct
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -45,17 +46,20 @@ class Device:
 
 
 class PushServer:
-    """Answers each path with the next status queued for it (201 when none is queued)."""
+    """Answers each path with the next status queued for it (201 when none is queued), after
+    the seconds set for that path in `delays`."""
 
     def __init__(self):
         self.received: list[tuple[str, dict, bytes]] = []
         self.answers: dict[str, list[int]] = {}
+        self.delays: dict[str, float] = {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 outer.received.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+                time.sleep(outer.delays.get(self.path, 0))
                 queued = outer.answers.get(self.path) or []
                 code = queued.pop(0) if queued else 201
                 self.send_response(code)
@@ -67,7 +71,8 @@ class PushServer:
             def log_message(self, *args):
                 pass
 
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

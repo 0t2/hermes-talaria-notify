@@ -17,6 +17,7 @@ TTL_SECONDS = 86400
 TIMEOUT_SECONDS = 10
 RETRY_DELAYS = (1, 2, 4)  # seconds before the second, third and fourth attempt
 MAX_WAITING = 256
+USER_AGENT = f"{NAME}/{VERSION}"  # the relay refuses what arrives under this name: see relay.py
 
 log = logging.getLogger(NAME)
 
@@ -35,19 +36,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fit(body: bytes) -> bytes:
-    """`body` as it is when it fits one push message; otherwise what the app needs to fetch the
-    rest itself: the kind and the session, without the sealed preview."""
+    """`body` as it is when it fits one push message; otherwise a note that says only that
+    something of this kind was left out. Nothing else of the message is read."""
     if len(body) <= webpush.MAX_PLAINTEXT_BYTES:
         return body
-    try:
-        message = json.loads(body)
-        hermes = message.get("hermes") if isinstance(message.get("hermes"), dict) else {}
-        small = {"kind": message.get("kind"), "trimmed": True,
-                 "hermes": {key: hermes[key] for key in ("session_id", "source") if key in hermes}}
-        if "event_id" in message:
-            small["event_id"] = message["event_id"]
-    except Exception:
-        small = {"trimmed": True}
+    kind = kind_of(body)
+    small = {"kind": kind, "trimmed": True} if kind is not None and len(kind) <= 64 else {"trimmed": True}
     return json.dumps(small, separators=(",", ":")).encode()
 
 
@@ -75,7 +69,7 @@ def send(target: dict, body: bytes) -> Result:
         return Result(False, f"could not encrypt ({type(error).__name__})")
     request = urllib.request.Request(target["endpoint"], data=sealed, method="POST", headers={
         "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
-        "TTL": str(TTL_SECONDS), "Urgency": "high", "User-Agent": f"{NAME}/{VERSION}"})
+        "TTL": str(TTL_SECONDS), "Urgency": "high", "User-Agent": USER_AGENT})
     try:
         with urllib.request.build_opener(_NoRedirect()).open(request, timeout=TIMEOUT_SECONDS) as response:
             return Result(True, f"HTTP {response.status}")

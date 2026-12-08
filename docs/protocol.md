@@ -17,7 +17,7 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
   "protocol": 1,
   "version": "0.1.0",
   "relay": {"listening": true, "version": "0.1.0", "restart_needed": false},
-  "relay_url": "http://127.0.0.1:8377/p/default",
+  "relay_url": "http://127.0.0.1:8377/p/default/Zq3…",
   "allow_http_endpoints": false,
   "devices": [
     {"id": "…", "host": "ntfy.sh", "registered_at": 1796800000, "kinds": null,
@@ -28,11 +28,15 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 
 `last` is the latest push to that device since the relay started, or `null`. `restart_needed` is true after an update until the dashboard or gateway restarts.
 
+`relay_url` is `http://127.0.0.1:<port>/p/<agent>/<token>`, at most 160 characters. Hand it to the Hermes Mobile plugin as it is and do not take it apart: the last part is a secret the plugin made for this Hermes, and the relay answers `404` to a path without it. Keep it out of logs. It changes when the port is changed or the token is made anew; a profile whose pairing holds another address than the one status gives now is to be paired again (step 4 below).
+
 ### `PUT agents/{agent}/devices/{device_id}`
 
 Body: `{"endpoint": "<UnifiedPush endpoint>", "p256dh": "<base64url>", "auth": "<base64url>"}`, and optionally `"kinds": ["delivery", "approval"]` to receive only those kinds.
 
 Answers `{"devices": <count>, "relay_url": "…"}`. `400` names the rule that was broken, never the value. Sending it again replaces the registration, which is what to do when the distributor gives a new endpoint.
+
+Among the rules: the endpoint is `https://` (or `http://` where `allow_http_endpoints` is true), it is not the plugin's own relay, an agent holds at most 16 devices, and at most 64 agents hold devices.
 
 ### `DELETE agents/{agent}/devices/{device_id}`
 
@@ -41,6 +45,8 @@ Answers `{"devices": <remaining>}`.
 ### `POST agents/{agent}/devices/{device_id}/test`
 
 Sends one test message to that device. Answers `{"sent": true, "reason": "HTTP 201", "host": "ntfy.sh", "removed": false}`.
+
+`"sent": true` says that the push server took the message, not that the device showed anything. The test message has no sealed part (the plugin does not hold the `preview_key`), so an app that follows "What arrives" below drops it. Talaria for Android does; what the route tells is that the endpoint and the server work.
 
 ## Turning notifications on
 
@@ -56,12 +62,12 @@ Sends one test message to that device. Answers `{"sent": true, "reason": "HTTP 2
 
 ## What arrives
 
-A Web Push message (`aes128gcm`, RFC 8291) for the device's keys. Decrypted, it is a JSON object in one of three forms. Accept all of them.
+A Web Push message (`aes128gcm`, RFC 8291) for the device's keys. Decrypted, it is a JSON object in one of the forms below.
 
 **As the Hermes Mobile plugin sent it.** `kind` (`reply`, `delivery`, `approval`, `clarify`, `input`, `sudo`, `secret`, `turn_error`, `credits`, `system`), `hermes.session_id`, and `hermes.sealed.data`: base64, the first 12 bytes a nonce, the rest AES-256-GCM under the `preview_key`, with `hermes-preview-v1:` followed by the profile's `install_id` as associated data. The opened preview has `title`, `subtitle`, `body` and `hermes` (`profile`, `source`, `session_id`, `kind`).
 
-**Open.** The same fields as the opened preview at the top level, with no `sealed` part. Not sent today; a later version of this plugin may send it.
+Believe only what the sealed part holds. Anyone who learns the endpoint can have a message delivered, and the Web Push layer does not say who wrote it; the `preview_key` does. A message without a sealed part that one of the app's pairings opens is to be dropped, and this plugin sends no notification in the open. Talaria for Android takes `kind` from outside the seal and everything else from inside it.
 
-**Trimmed.** `{"kind": …, "trimmed": true, "hermes": {"session_id": …}}` when the message did not fit one push. Fetch the content from Hermes.
+**Trimmed.** `{"kind": …, "trimmed": true}` when the message did not fit one push; only `{"trimmed": true}` when its kind could not be read. It says that something was left out and carries nothing sealed, so it is dropped like any other unsealed message: Talaria for Android shows nothing for it today, and its own check brings the report later.
 
-A test message has `"kind": "test"` and `"talaria": {"test": true}`.
+**Test.** `"kind": "test"` and `"talaria": {"test": true}`, from the test route. Not sealed either.
