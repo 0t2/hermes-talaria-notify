@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.request
 
 from . import settings, store
@@ -25,8 +26,29 @@ def _webapp_enabled() -> bool | None:
         return None
 
 
-def doctor(has_connector: bool | None) -> int:
-    """Print one line per check. Returns 0 when notifications can work, 1 otherwise."""
+def connector_on_disk() -> tuple[bool | None, str | None]:
+    """(installed, version) of the Hermes Mobile plugin in this Hermes home, read from its folder.
+    (None, None) when that cannot be told; the version is None when the manifest does not give one."""
+    try:
+        from hermes_constants import get_hermes_home
+        folder = get_hermes_home() / "plugins" / settings.CONNECTOR
+        if not folder.is_dir():
+            return False, None
+        found = re.search(r"""^version:\s*["']?([^"'\s#]+)""", (folder / "plugin.yaml").read_text(), re.MULTILINE)
+        return True, found.group(1) if found else None
+    except Exception:
+        return None, None
+
+
+def _major(version: str | None) -> int | None:
+    found = re.match(r"\d+", version or "")
+    return int(found.group()) if found else None
+
+
+def doctor(has_connector: bool | None, installed: bool | None = None, version: str | None = None) -> int:
+    """Print one line per check. Returns 0 when notifications can work, 1 otherwise.
+
+    `installed` and `version` are what `connector_on_disk` found of the Hermes Mobile plugin."""
     problems = 0
 
     def line(ok: bool | None, text: str) -> None:
@@ -43,9 +65,23 @@ def doctor(has_connector: bool | None) -> int:
 
     if has_connector is None:
         line(None, "could not tell whether the Hermes Mobile plugin is loaded")
+    elif not has_connector and installed is False:
+        line(False, "Hermes Mobile plugin is not installed: "
+                    f"run `hermes plugins install {settings.CONNECTOR} --enable`")
+    elif not has_connector:
+        line(False, f"Hermes Mobile plugin is not loaded: run `hermes plugins enable {settings.CONNECTOR}`")
     else:
-        line(has_connector, "Hermes Mobile plugin (hermes-mobile-app-connector) is loaded" if has_connector else
-             "Hermes Mobile plugin is not loaded: run `hermes plugins enable hermes-mobile-app-connector`")
+        major = _major(version)
+        named = f"{settings.CONNECTOR} {version}" if version else settings.CONNECTOR
+        if major is not None and major < settings.CONNECTOR_MAJOR:
+            line(False, f"Hermes Mobile plugin is {version}, older than this plugin needs "
+                        f"({settings.CONNECTOR_MAJOR}.x): run `hermes plugins update {settings.CONNECTOR}`")
+        elif major is not None and major > settings.CONNECTOR_MAJOR:
+            line(None, f"Hermes Mobile plugin is {version}; this plugin was written for "
+                       f"{settings.CONNECTOR_MAJOR}.x and is not tested with it: "
+                       f"run `hermes plugins update {settings.NAME}`")
+        else:
+            line(True, f"Hermes Mobile plugin ({named}) is loaded")
 
     status = ask_relay()
     if status is None or status.get("name") != settings.NAME:
@@ -93,7 +129,7 @@ def register(ctx) -> None:
 
     def handler(args) -> None:
         if getattr(args, "talaria_notify_command", None) == "doctor":
-            raise SystemExit(doctor(has_connector()))
+            raise SystemExit(doctor(has_connector(), *connector_on_disk()))
         print("Usage: hermes talaria-notify doctor")
 
     def setup(subparser) -> None:
