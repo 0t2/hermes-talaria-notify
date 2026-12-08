@@ -71,8 +71,8 @@ def doctor(has_connector: bool | None) -> int:
 
     webapp = _webapp_enabled()
     if webapp is False:
-        line(None, "webapp.enabled is off: the app reaches Hermes through the Webapp or the dashboard, "
-                   "so one of them has to be running and reachable from the phone")
+        line(None, "the Webapp is off (webapp.enabled). Nothing to do if your phone reaches Hermes "
+                   "through the dashboard; this check cannot see a dashboard")
 
     for agent, devices in sorted(((status or {}).get("last") or {}).items()):
         for device_id, last in sorted(devices.items()):

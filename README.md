@@ -25,6 +25,8 @@ hermes talaria-notify doctor
 
 The same two commands work on a host install and inside a Docker container. No restart is needed.
 
+Run in a terminal, the install ends with a menu of the plugin's two settings. Choose **Done** (or press `q`): the defaults are right unless you run your own ntfy server without TLS.
+
 Or give your Hermes this prompt:
 
 > Install the Talaria notification plugin for me. First check that your version is 0.23.6 or later and that the `hermes-mobile-app-connector` plugin is enabled. Run `hermes plugins install 0t2/hermes-talaria-notify --enable`, then run `hermes talaria-notify doctor` and tell me what it printed. Do not change any other setting.
@@ -66,6 +68,25 @@ In `config.yaml` of the root Hermes home, under `plugins.entries.talaria-notify.
 | `allow_http_endpoints` | `false` | Also send to `http://` endpoints: a self-hosted ntfy without TLS |
 
 With `ntfy.sh` there is nothing to set: its endpoints are `https://` already, and Hermes needs no certificate for this plugin.
+
+## Your own ntfy server on Tailscale
+
+Optional. With an ntfy server inside your tailnet, notifications never leave your own network and `ntfy.sh` and its limits are out of the picture. This plugin needs no change for it: it sends to whatever endpoint the ntfy app hands to Talaria.
+
+This setup has not been tested with the plugin yet. What it takes:
+
+1. **Run ntfy** on a machine in your tailnet; the Hermes machine itself is fine. See [ntfy's install guide](https://docs.ntfy.sh/install/).
+2. **Give it HTTPS through Tailscale**, so the plugin's default (`https://` endpoints only) holds. With MagicDNS and HTTPS certificates turned on for the tailnet, [`tailscale serve`](https://tailscale.com/kb/1312/serve) puts the ntfy port behind `https://<machine>.<tailnet>.ts.net` with a real certificate.
+3. **Set ntfy's `base-url`** to that address, and `behind-proxy: true`. The endpoint a device gets is built from `base-url`; a wrong one sends Hermes to an address it cannot reach.
+4. **If you turned on access control in ntfy**, let anyone publish to UnifiedPush topics: `ntfy access '*' 'up*' write-only`. The topic name is the secret, as on `ntfy.sh`.
+5. **In the ntfy app on each device**, set that address as the default server, then turn real-time notifications in Talaria off and on, so each device registers an endpoint on your server.
+
+Things to know:
+
+- **Each device has to stay connected to Tailscale.** While it is not, no push arrives; Talaria's own check still brings the report later. Android runs one VPN at a time.
+- **The Hermes machine has to reach the ntfy address.** With Hermes in a Docker container, check from inside the container that the tailnet name resolves and answers.
+- The ntfy app keeps its own connection open to a server that is not `ntfy.sh`, and shows a permanent notification while it does.
+- Without HTTPS, set `allow_http_endpoints: true` instead of step 2. Tailscale already encrypts the connection, and each notification is encrypted for its device as well.
 
 ## What this plugin relies on
 
