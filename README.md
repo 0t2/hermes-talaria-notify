@@ -171,6 +171,8 @@ On the phone, with Tailscale connected:
 1. In the ntfy app: the menu at the top right, Settings, Default server, `https://<machine>.<tailnet>.ts.net:8447`. Do not subscribe to a topic by hand: that does not change the default server, and Talaria makes its own.
 2. In Talaria: Settings, Notifications, Real-time notifications. Turn it on, or off and on again if it was on, so the device registers on your server. A new entry for Talaria then appears in ntfy's list.
 
+3. Optional: the ntfy app suggests WebSocket for a server that is not `ntfy.sh`, to use less battery. Accept its hint ("Use WebSockets"), or set it under Settings, Advanced, Connection protocol. Nothing changes on the server: `tailscale serve` passes WebSocket through (`/<topic>/ws` answers `101 Switching Protocols` through the tailnet address). If the app then reports a connection error, switch the same setting back.
+
 To see where a notification went, look for the plugin's line in the Hermes gateway log: `talaria-notify: sent to <host>: HTTP 200`. While it still names `ntfy.sh`, the device has not registered on your server yet.
 
 The server takes no sign-in here: any device in the tailnet can publish and subscribe, and the topic name is the secret, as on `ntfy.sh`. Nothing is reachable from outside the tailnet, because `tailscale serve` (unlike `tailscale funnel`) stays inside it. The plugin's `allow_http_endpoints` stays `false`: the address is `https://`.
