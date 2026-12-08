@@ -2,7 +2,12 @@
 
 A profile is paired with `http://127.0.0.1:<port>/p/<agent>`; the plugin then posts every
 notification to `/p/<agent>/notify`. The body is forwarded as it is, encrypted once more for each
-device registered for that agent. The relay never reads it beyond trimming one that is too long.
+device registered for that agent. The relay never reads it beyond its kind.
+
+Loopback is shared with every program on the machine and with the pages of its browsers, so the
+relay takes no request a browser made (one with an `Origin`, or a `Host` that is not this
+address) and none that a relay sent: an endpoint that leads back here would otherwise have each
+notification send itself again without end.
 
 Every process that loads the plugin tries to own the port; the ones that cannot keep trying, so
 the relay comes back when its owner exits. It serves every profile: the registrations live in the
@@ -16,7 +21,7 @@ import os
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import delivery, settings, store
@@ -24,6 +29,13 @@ from . import delivery, settings, store
 RETRY_BIND_SECONDS = 5
 MAX_REQUEST_BYTES = 64 * 1024
 FIRST_ATTEMPT_WAIT_SECONDS = 12  # the Hermes Mobile plugin gives up on us after 15
+REQUEST_TIMEOUT_SECONDS = 10     # for a caller to send its request, and to take the answer
+MAX_REQUESTS = 16                # handled at once; one more is answered 503
+SEND_WORKERS = 8                 # first attempts in flight, over all agents
+MAX_SENDS = 128                  # first attempts in flight or waiting for a worker
+_BUSY_BODY = b'{"status":"failed","reason":"busy"}'
+_BUSY = (b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n"
+         b"Content-Length: %d\r\n\r\n%s" % (len(_BUSY_BODY), _BUSY_BODY))
 _HOLDER = "_talaria_notify_relay"  # on `sys`: how a newer copy in the same process finds this one
 
 log = logging.getLogger(settings.NAME)
@@ -37,6 +49,9 @@ class Relay:
         self.failed = 0
         self._lock = threading.Lock()
         self._retrier = delivery.Retrier(self._note)
+        # One pool for every notification; its threads start with the first send.
+        self._pool = ThreadPoolExecutor(max_workers=SEND_WORKERS, thread_name_prefix=f"{settings.NAME}-send")
+        self._room = threading.BoundedSemaphore(MAX_SENDS)
         self._server: ThreadingHTTPServer | None = None
         self._stopping = False
 
@@ -77,20 +92,31 @@ class Relay:
         if not targets:
             return {"status": "skipped", "reason": "no device wants this kind", "devices": 0}
 
-        def first(item) -> str:
-            device_id, target = item
-            result = delivery.send(target, body)
-            retrying = not result.ok and result.retry and self._retrier.add(agent, device_id, target, body)
-            self._note(agent, device_id, target, result, final=not retrying)
-            return "sent" if result.ok else "retrying" if retrying else "failed"
+        def first(device_id: str, target: dict) -> str:
+            try:
+                result = delivery.send(target, body)
+                retrying = not result.ok and result.retry and self._retrier.add(agent, device_id, target, body)
+                self._note(agent, device_id, target, result, final=not retrying)
+                return "sent" if result.ok else "retrying" if retrying else "failed"
+            finally:
+                self._room.release()
 
-        pool = ThreadPoolExecutor(max_workers=min(8, len(targets)), thread_name_prefix=f"{settings.NAME}-send")
-        try:
-            outcomes = list(pool.map(first, targets.items(), timeout=FIRST_ATTEMPT_WAIT_SECONDS))
-        except Exception:
-            outcomes = ["failed"]
-        finally:
-            pool.shutdown(wait=False)
+        attempts, outcomes = [], []
+        for device_id, target in targets.items():
+            if not self._room.acquire(blocking=False):
+                self._note(agent, device_id, target, delivery.Result(False, "too many sends are waiting"), final=True)
+                outcomes.append("failed")
+                continue
+            try:
+                attempts.append(self._pool.submit(first, device_id, target))
+            except RuntimeError:  # this copy was told to stop
+                self._room.release()
+                outcomes.append("failed")
+        # An attempt that is still running when the wait ends goes on and is noted when it ends;
+        # the answer counts it as failed, and keeps what the others achieved.
+        done, late = wait(attempts, timeout=FIRST_ATTEMPT_WAIT_SECONDS)
+        outcomes += ["failed" if attempt.exception() else attempt.result() for attempt in done]
+        outcomes += ["failed"] * len(late)
         status = "sent" if "sent" in outcomes else "retrying" if "retrying" in outcomes else "failed"
         return {"status": status, "devices": len(targets), "sent": outcomes.count("sent")}
 
@@ -106,6 +132,7 @@ class Relay:
     def stop(self) -> None:
         """Asked by a newer copy of the plugin in this process (an update without a restart)."""
         self._stopping = True
+        self._pool.shutdown(wait=False)  # what was handed to it is still sent
         server = self._server
         if server is not None:
             server.shutdown()
@@ -113,8 +140,46 @@ class Relay:
     def serve(self) -> None:
         relay = self
 
+        slots = threading.BoundedSemaphore(MAX_REQUESTS)
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def process_request(self, request, client_address) -> None:
+                if not slots.acquire(blocking=False):
+                    try:
+                        request.sendall(_BUSY)
+                    except OSError:
+                        pass
+                    self.shutdown_request(request)
+                    return
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    slots.release()
+                    raise
+
+            def process_request_thread(self, request, client_address) -> None:
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    slots.release()
+
         class Handler(BaseHTTPRequestHandler):
             server_version = f"{settings.NAME}/{settings.VERSION}"
+            timeout = REQUEST_TIMEOUT_SECONDS
+
+            def _refused(self) -> bool:
+                """Answers 403 to a request a browser made. A page anywhere can post to loopback,
+                and reach it under a name of its own (DNS rebinding); neither comes without an
+                `Origin` and with this address as `Host`. A caller that names no host is no browser."""
+                host = self.headers.get("Host")
+                here = self.server.server_address[1]
+                if self.headers.get("Origin") is None and (
+                        host is None or host.strip().lower() in (f"127.0.0.1:{here}", f"localhost:{here}")):
+                    return False
+                self._answer(403, {"status": "failed", "reason": "not a local caller"})
+                return True
 
             def _answer(self, code: int, payload: dict) -> None:
                 data = json.dumps(payload).encode()
@@ -125,6 +190,8 @@ class Relay:
                 self.wfile.write(data)
 
             def do_GET(self) -> None:
+                if self._refused():
+                    return
                 if self.path == "/health":
                     self._answer(200, {"status": "ok", "name": settings.NAME, "version": settings.VERSION})
                 elif self.path == "/status":
@@ -133,6 +200,13 @@ class Relay:
                     self._answer(404, {"status": "not_found"})
 
             def do_POST(self) -> None:
+                if self._refused():
+                    return
+                if (self.headers.get("User-Agent") or "").startswith(f"{settings.NAME}/"):
+                    # A device's endpoint leads back here, straight or through a proxy. Not 404 or
+                    # 5xx: the sender neither retries a 403 nor takes it for a forgotten endpoint.
+                    self._answer(403, {"status": "failed", "reason": "sent by a relay"})
+                    return
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
@@ -157,14 +231,13 @@ class Relay:
         waited = 0
         while not self._stopping:
             try:
-                server = ThreadingHTTPServer(("127.0.0.1", settings.port()), Handler)
+                server = Server(("127.0.0.1", settings.port()), Handler)
             except OSError:
                 # Another process (or the copy being replaced) holds the port. Look again soon at
                 # first, for the hand-over; then at the pace of an owner that may exit some day.
                 time.sleep(0.25 if waited < 8 else RETRY_BIND_SECONDS)
                 waited += 1
                 continue
-            server.daemon_threads = True
             self._server = server
             log.info("relay listening on 127.0.0.1:%s (pid %s)", settings.port(), os.getpid())
             try:

@@ -106,6 +106,7 @@ Hermes finishes a scheduled job or a reply
 ```
 
 - The plugin listens on `127.0.0.1:8377` only. Nothing is opened to the network; it only makes outgoing requests.
+- That listener answers programs on the Hermes machine only. It refuses a request made by a web page (one with an `Origin`, or a `Host` other than `127.0.0.1:8377` or `localhost:8377`), and one that the plugin itself sent, so that a device's endpoint cannot lead a notification back in. It has no password: another program on the same machine, run by anyone, can still have a notification sent to your devices. It cannot read them.
 - It forwards what the Hermes Mobile plugin sends without reading it, apart from the notification's kind. The text of a notification is already encrypted by Hermes with a key only your devices hold, and is encrypted once more for each device.
 - Which notifications exist, and when a job stays silent, is decided by the Hermes Mobile plugin, not here.
 - A device registers through routes behind your Hermes sign-in. The registrations are kept in `plugin-data/talaria-notify/devices.json` in your Hermes home, readable by you only. They hold each device's push endpoint and public key.
@@ -117,6 +118,9 @@ Hermes finishes a scheduled job or a reply
 - **A profile cannot be paired with the official Hermes Mobile app at the same time.** Hermes keeps one relay address per profile.
 - **Under `plugins.isolation: host` there are no push notifications at all**, because the Hermes Mobile plugin itself cannot run there.
 - A push that could not be delivered is retried after 1, 2 and 4 seconds, then dropped.
+- A notification too long for one push (about 4 KB) is replaced by a short note without its text. Talaria shows nothing for that note; its own check brings the report later.
+- At most 16 devices per profile, and 64 profiles with devices.
+- If `devices.json` is ever damaged, the plugin keeps it as `devices.json.corrupt` beside the new one instead of writing over it, and says so in the log. The devices in it have to turn real-time notifications off and on again.
 
 ## Settings
 

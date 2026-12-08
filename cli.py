@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import urllib.request
 
@@ -87,6 +88,10 @@ def doctor(has_connector: bool | None, installed: bool | None = None, version: s
     if status is None or status.get("name") != settings.NAME:
         line(False, f"nothing answers as the relay on {settings.relay_base()} "
                     "(is the gateway running? is another program using the port?)")
+    elif status.get("pid") == os.getpid():
+        # Every process that loads the plugin tries to hold the port, this command too.
+        line(False, f"the relay on {settings.relay_base()} is this command's own and ends with it: "
+                    "the gateway is not running, so nothing forwards notifications")
     else:
         line(True, f"relay listening on {settings.relay_base()} (pid {status.get('pid')})")
         same = status.get("version") == settings.VERSION

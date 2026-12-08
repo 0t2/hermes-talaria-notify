@@ -6,6 +6,7 @@ This plugin runs inside other people's Hermes. Keep it small enough to review in
 
 - **Nothing here may stop Hermes from starting or block it.** `register()` catches everything. Network calls have a timeout and never run on Hermes' event loop.
 - **Loopback only.** The relay binds `127.0.0.1`. No setting may change the address.
+- **The relay refuses a browser and itself.** No request with an `Origin` or a foreign `Host`, and none whose `User-Agent` is the one `delivery.send` puts on what it sends: tests check both.
 - **No endpoint, key or message text in a log, an error message, a status answer or a test name.** A push server's host name is fine.
 - **Only public Hermes surfaces.** Imports from Hermes are limited to what `hermes plugins validate` accepts (today: `hermes_constants`, `hermes_cli.config`, `hermes_cli.config_effective`). No reading of another plugin's files.
 - **No declared Python dependencies.** `cryptography` comes with Hermes, which pins it exactly; a declared range that disagrees makes the plugin uninstallable.

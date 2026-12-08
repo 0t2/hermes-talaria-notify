@@ -66,7 +66,8 @@ def put_device(agent: str, device_id: str, target: dict = Body(...)):
     daily limit, for instance)."""
     _names(agent, device_id)
     try:
-        count = store.put(agent, device_id, store.check_target(target, allow_http=settings.allow_http_endpoints()))
+        count = store.put(agent, device_id, store.check_target(
+            target, allow_http=settings.allow_http_endpoints(), relay_port=settings.port()))
     except store.TargetError as error:
         raise HTTPException(400, str(error)) from None
     return {"devices": count, "relay_url": settings.relay_url(agent)}
@@ -81,7 +82,10 @@ def delete_device(agent: str, device_id: str):
 
 @router.post("/agents/{agent}/devices/{device_id}/test")
 def test_device(agent: str, device_id: str):
-    """Send one test message straight to this device, without the Hermes Mobile plugin."""
+    """Send one test message straight to this device, without the Hermes Mobile plugin.
+
+    `sent` says the push server took it. The message has no sealed part, so an app that believes
+    only what Hermes sealed shows nothing for it."""
     _names(agent, device_id)
     target = store.devices(agent).get(device_id)
     if target is None:

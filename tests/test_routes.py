@@ -86,6 +86,14 @@ def test_a_bad_registration_says_which_rule_without_the_value(client):
     assert client.put(f"{BASE}/default/devices/phone-0001", json=["not", "an", "object"]).status_code in (400, 422)
 
 
+def test_the_relay_itself_is_not_an_endpoint(client, monkeypatch):
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
+    monkeypatch.setenv("TALARIA_NOTIFY_PORT", "8399")
+    answer = client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("http://127.0.0.1:8399/p/default/notify"))
+    assert answer.status_code == 400 and answer.json() == {"detail": "endpoint is this plugin's own relay"}
+    assert client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("http://127.0.0.1:8377/upA")).status_code == 200
+
+
 def test_http_endpoints_pass_with_the_switch(client, monkeypatch):
     monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
     assert client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("http://ntfy.lan/upA")).status_code == 200

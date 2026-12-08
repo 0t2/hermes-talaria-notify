@@ -19,8 +19,9 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def call(port, path, body=None):
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method="POST" if body is not None else "GET")
+def call(port, path, body=None, headers=None):
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=headers or {},
+                                     method="POST" if body is not None else "GET")
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, json.loads(response.read())
@@ -102,3 +103,74 @@ def test_a_copy_that_cannot_bind_waits_and_takes_over_when_the_port_frees(port, 
     relay.stop()
     thread.join(3)
     assert not thread.is_alive()
+
+
+def test_a_request_a_browser_made_is_refused(port):
+    server, device = PushServer(), Device()
+    store.put("default", "phone-0001", store.check_target(device.target(server.url("/upA")), allow_http=True))
+    relay_module.start()
+    wait_listening(port)
+    refused = (403, {"status": "failed", "reason": "not a local caller"})
+    # A page posting to loopback: the browser names the page.
+    assert call(port, "/p/default/notify", b'{"kind":"reply"}', {"Origin": "https://example.com"}) == refused
+    assert call(port, "/p/default/notify", b'{"kind":"reply"}', {"Origin": "null"}) == refused
+    assert call(port, "/status", headers={"Origin": f"http://127.0.0.1:{port}"}) == refused
+    # A page that reached loopback under a name of its own (DNS rebinding).
+    assert call(port, "/status", headers={"Host": f"rebound.example:{port}"}) == refused
+    assert call(port, "/health", headers={"Host": "127.0.0.1"}) == refused
+    assert call(port, "/p/default/notify", b'{"kind":"reply"}', {"Host": f"127.0.0.1.example:{port}"}) == refused
+    assert server.received == []
+    assert call(port, "/status", headers={"Host": f"LocalHost:{port}"})[0] == 200
+    assert call(port, "/p/default/notify", b'{"kind":"reply"}', {"Host": f"localhost:{port}"})[1]["sent"] == 1
+    server.close()
+
+
+def test_an_endpoint_that_leads_back_to_the_relay_ends_there(port):
+    """However it got registered (a proxy in front of the relay, a name that resolves to loopback):
+    the notification must not send itself again."""
+    target = store.check_target(Device().target("https://ntfy.example/upA"), allow_http=False)
+    store.put("default", "phone-0001", dict(target, endpoint=f"http://127.0.0.1:{port}/p/default/notify"))
+    relay_module.start()
+    wait_listening(port)
+    assert call(port, "/p/default/notify", b'{"kind":"reply"}') == (200, {"status": "failed", "devices": 1, "sent": 0})
+    time.sleep(0.5)
+    status = call(port, "/status")[1]
+    assert (status["sent"], status["failed"], status["waiting"]) == (0, 1, 0)
+    assert status["last"]["default"]["phone-0001"]["reason"] == "HTTP 403"
+    assert sorted(store.devices("default")) == ["phone-0001"]  # a 403 is not a forgotten endpoint
+    sent_by_a_relay = {"User-Agent": "talaria-notify/0.0.1"}
+    assert call(port, "/p/default/notify", b'{"kind":"reply"}', sent_by_a_relay) == (403, {"status": "failed", "reason": "sent by a relay"})
+    assert call(port, "/p/default/activity", b"{}", sent_by_a_relay)[0] == 403
+
+
+def test_only_so_many_requests_are_handled_at_once(port, monkeypatch):
+    monkeypatch.setattr(relay_module, "MAX_REQUESTS", 2)
+    relay_module.start()
+    wait_listening(port)
+    silent = [socket.create_connection(("127.0.0.1", port)) for _ in range(2)]  # connected, saying nothing
+    try:
+        deadline = time.time() + 5
+        while time.time() < deadline and (answer := call(port, "/health"))[0] != 503:
+            time.sleep(0.05)
+        assert answer == (503, {"status": "failed", "reason": "busy"})
+    finally:
+        for held in silent:
+            held.close()
+    deadline = time.time() + 5
+    while time.time() < deadline and call(port, "/health")[0] != 200:
+        time.sleep(0.05)
+    assert call(port, "/health")[0] == 200
+
+
+@pytest.mark.parametrize("opening", [b"", b"POST /p/default/notify HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nab"])
+def test_a_caller_that_stops_talking_is_let_go(port, monkeypatch, opening):
+    monkeypatch.setattr(relay_module, "REQUEST_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(relay_module, "MAX_REQUESTS", 1)
+    relay_module.start()
+    wait_listening(port)
+    with socket.create_connection(("127.0.0.1", port)) as stalled:
+        stalled.settimeout(5)
+        if opening:
+            stalled.sendall(opening.replace(b"Host: x", b"Host: 127.0.0.1:%d" % port))
+        assert stalled.recv(1024) == b""  # closed by the relay, with nothing said
+        assert call(port, "/health")[0] == 200  # and its place is free again

@@ -42,6 +42,7 @@ def test_the_message_opens_with_the_device_keys_and_carries_the_push_headers(ser
     path, headers, body = server.received[0]
     assert path == "/upA" and headers["content-encoding"] == "aes128gcm"
     assert headers["ttl"] == "86400" and headers["urgency"] == "high"
+    assert headers["user-agent"] == f"talaria-notify/{delivery.VERSION}"  # what the relay knows its own sends by
     assert len(body) <= webpush.MAX_BODY_BYTES
     assert device.open(body) == NOTIFY
 
@@ -133,13 +134,30 @@ def test_nothing_is_sent_when_no_device_wants_the_kind(server):
     assert server.received == []
 
 
-def test_a_message_too_long_for_one_push_keeps_what_the_app_needs(server):
+def test_a_message_too_long_for_one_push_keeps_only_its_kind(server):
     device = Device()
-    long = json.dumps({"kind": "delivery", "event_id": "e1", "hermes": {"session_id": "local-9", "sealed": {"data": "A" * 6000}}}).encode()
+    long = json.dumps({"kind": "delivery", "event_id": "e1", "hermes": {"session_id": "local-9", "source": "cron", "sealed": {"data": "A" * 6000}}}).encode()
     assert delivery.send(device.target(server.url("/upA")), long).ok
     body = server.received[0][2]
     assert len(body) <= webpush.MAX_BODY_BYTES
-    assert json.loads(device.open(body)) == {"kind": "delivery", "trimmed": True, "event_id": "e1", "hermes": {"session_id": "local-9"}}
+    assert json.loads(device.open(body)) == {"kind": "delivery", "trimmed": True}
+
+
+@pytest.mark.parametrize("long", [
+    b"x" * (webpush.MAX_PLAINTEXT_BYTES + 1),
+    json.dumps(["a" * 6000]).encode(),
+    json.dumps({"kind": 7, "pad": "a" * 6000}).encode(),
+    json.dumps({"kind": "k" * 6000}).encode(),
+    b"\xff" * 6000,
+])
+def test_a_long_message_that_names_no_kind_is_only_marked_trimmed(long):
+    assert delivery.fit(long) == b'{"trimmed":true}'
+
+
+def test_a_long_message_is_sent_trimmed_when_it_is_not_json(server):
+    device = Device()
+    assert delivery.send(device.target(server.url("/upA")), b"x" * 6000).ok
+    assert json.loads(device.open(server.received[0][2])) == {"trimmed": True}
 
 
 def test_the_largest_message_that_fits_is_sent_whole(server):
@@ -147,6 +165,50 @@ def test_the_largest_message_that_fits_is_sent_whole(server):
     body = b"x" * webpush.MAX_PLAINTEXT_BYTES
     assert delivery.send(device.target(server.url("/upA")), body).ok
     assert len(server.received[0][2]) == webpush.MAX_BODY_BYTES and device.open(server.received[0][2]) == body
+
+
+def test_a_device_that_answers_late_does_not_undo_the_others(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "FIRST_ATTEMPT_WAIT_SECONDS", 0.3)
+    register("default", "phone-0001", Device(), server.url("/quick"))
+    register("default", "tablet-001", Device(), server.url("/slow"))
+    server.delays["/slow"] = 1
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY) == {"status": "sent", "devices": 2, "sent": 1}
+    assert relay.status()["last"]["default"]["phone-0001"]["ok"] is True
+    assert "tablet-001" not in relay.status()["last"]["default"]
+    # The late one was not given up on: it is noted when it ends.
+    assert wait_for(lambda: relay.status()["last"]["default"].get("tablet-001", {}).get("ok"))
+    assert relay.status()["sent"] == 2
+
+
+def test_only_late_devices_is_a_failure_for_now(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "FIRST_ATTEMPT_WAIT_SECONDS", 0.1)
+    register("default", "tablet-001", Device(), server.url("/slow"))
+    server.delays["/slow"] = 0.5
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY) == {"status": "failed", "devices": 1, "sent": 0}
+    assert wait_for(lambda: relay.status()["sent"] == 1)
+
+
+def test_sends_beyond_what_may_wait_are_dropped_and_said_so(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "MAX_SENDS", 1)
+    register("default", "phone-0001", Device(), server.url("/phone"))
+    register("default", "tablet-001", Device(), server.url("/tablet"))
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY) == {"status": "sent", "devices": 2, "sent": 1}
+    assert len(server.received) == 1
+    reasons = sorted(last["reason"] for last in relay.status()["last"]["default"].values())
+    assert reasons == ["HTTP 201", "too many sends are waiting"]
+    assert relay.deliver("default", NOTIFY)["sent"] == 1  # the room is given back
+
+
+def test_one_set_of_threads_serves_every_notification(server):
+    for n in range(4):
+        register("default", f"device-{n:04d}", Device(), server.url(f"/up{n}"))
+    relay = relay_module.Relay()
+    for _ in range(5):
+        assert relay.deliver("default", NOTIFY)["sent"] == 4
+    assert len(relay._pool._threads) <= relay_module.SEND_WORKERS
 
 
 def test_status_never_holds_an_endpoint_or_a_key(server):
