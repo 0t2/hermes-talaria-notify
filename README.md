@@ -4,7 +4,14 @@ Real-time notifications for [Talaria](https://github.com/0t2/hermes-talaria-andr
 
 Talaria works without this plugin: it checks for finished scheduled reports and replies by itself, a few minutes late. With the plugin installed on your Hermes, the notification arrives within seconds, on every device you registered.
 
-Status: first version, not released yet. It has been tested against a local push server only, not yet on a phone through `ntfy.sh`.
+**TL;DR**
+
+- One plugin on Hermes, the ntfy app on the phone, one switch in Talaria: notifications arrive in seconds instead of minutes.
+- Nothing else to run. By default the push goes through the public `ntfy.sh`, which only ever sees an encrypted message.
+- Optional: your own ntfy server inside a tailnet, so that nothing leaves your network and there is no daily limit.
+- Not sure which? Give [the prompt below](#let-your-hermes-set-it-up) to your Hermes: it looks at your setup and suggests one.
+
+Status: first version, not released yet. It has been used on one Android phone with a self-hosted ntfy behind Tailscale ([the example below](#example-ntfy-in-docker-behind-tailscale-serve)), and against a local push server. It has not been tried on a phone through `ntfy.sh` yet.
 
 ## What you install
 
@@ -14,7 +21,16 @@ Status: first version, not released yet. It has been tested against a local push
 
 Only ntfy is supported for now. Talaria speaks [UnifiedPush](https://unifiedpush.org), so other distributors may work, but none has been tested.
 
+Two ways to carry the push:
+
+| | TL;DR | Choose it when |
+|---|---|---|
+| **`ntfy.sh`** (default) | Nothing to run or set. A daily message limit applies. | You want the least to maintain, or your phone is not on a tailnet. |
+| **[Your own ntfy on Tailscale](#your-own-ntfy-server-on-tailscale)** | One container and one `tailscale serve` line. No limit, and nothing leaves your network. The phone has to stay on Tailscale. | The Hermes machine and your phone are already on the same tailnet. |
+
 ## Install
+
+**TL;DR:** two commands on the Hermes machine, then one switch in the app.
 
 Hermes 0.23.6 or later, with the built-in Hermes Mobile plugin (`hermes-mobile-app-connector`) enabled, which is the default.
 
@@ -27,13 +43,55 @@ The same two commands work on a host install and inside a Docker container. No r
 
 Run in a terminal, the install ends with a menu of the plugin's two settings. Choose **Done** (or press `q`): the defaults are right unless you run your own ntfy server without TLS.
 
-Or give your Hermes this prompt:
-
-> Install the Talaria notification plugin for me. First check that your version is 0.23.6 or later and that the `hermes-mobile-app-connector` plugin is enabled. Run `hermes plugins install 0t2/hermes-talaria-notify --enable`, then run `hermes talaria-notify doctor` and tell me what it printed. Do not change any other setting.
-
 Then, in Talaria on each device: Settings, Notifications, Real-time notifications. Once a device is registered, `hermes send -t push "test"` sends a notification through the whole path without calling a model.
 
 To update: `hermes plugins update talaria-notify`, then `hermes gateway restart` (and restart the dashboard, if you run one separately). To remove: turn real-time notifications off in the app first, then `hermes plugins remove talaria-notify`.
+
+### Let your Hermes set it up
+
+**TL;DR:** paste this into a chat with your Hermes. It checks your setup, installs the plugin, recommends a push server for your environment and waits for your answer before it runs anything outside Hermes.
+
+```text
+Set up real-time notifications for Talaria on this Hermes. Read the README at
+https://github.com/0t2/hermes-talaria-notify first, then work through the steps below.
+Ask me before anything that changes this machine outside Hermes.
+
+1. Check, and tell me what you found:
+   - your Hermes version (0.23.6 or later is needed) and whether the
+     `hermes-mobile-app-connector` plugin is enabled;
+   - whether you run on the host or inside a Docker container;
+   - whether this machine has Tailscale (`tailscale status`) and Docker (`docker version`);
+   - whether an ntfy server is already running here.
+
+2. Install the plugin: `hermes plugins install 0t2/hermes-talaria-notify --enable`, then
+   `hermes talaria-notify doctor`. Show me what doctor printed. If the install opens a
+   settings menu, leave the defaults. Do not change any other Hermes setting.
+
+3. Recommend one way to carry the push, in two or three sentences that name what you
+   found in step 1, and wait for my answer:
+   - The public `ntfy.sh`: nothing to run, a daily message limit, and the phone only
+     needs the internet. Recommend it when this machine has no Tailscale or no Docker,
+     or when I want the least to maintain.
+   - My own ntfy inside my tailnet: one container and one `tailscale serve` line, no
+     limit, nothing leaves my network, but the phone has to stay on Tailscale.
+     Recommend it when this machine is on a tailnet and Docker is available, and ask
+     whether my phone is on the same tailnet.
+   - My own ntfy without HTTPS: only if I ask for it. It needs the plugin setting
+     `allow_http_endpoints: true`.
+
+4. If I choose my own ntfy, follow "Example: ntfy in Docker behind tailscale serve" in
+   the README. Look at `tailscale serve status` first, pick an HTTPS port that is free
+   and leave what is already served alone. Afterwards check `/v1/health` through the
+   tailnet address. If you are inside a container and cannot run Docker or Tailscale,
+   give me the commands filled in for this machine and wait until I say they ran. If
+   Hermes runs in a container, also check from inside it that the ntfy address
+   resolves and answers.
+
+5. Finish with what I do on my phone, with the real address filled in: install the
+   ntfy app; with my own server, set it as the default server in ntfy's settings; then
+   in Talaria open Settings, Notifications, Real-time notifications and turn it on
+   (off and on again if it was on). Then offer to run `hermes send -t push "test"`.
+```
 
 ## How it works
 
@@ -71,9 +129,11 @@ With `ntfy.sh` there is nothing to set: its endpoints are `https://` already, an
 
 ## Your own ntfy server on Tailscale
 
+**TL;DR:** run ntfy next to Hermes, put it behind `tailscale serve` for HTTPS, point the ntfy app at it. The plugin needs no setting for this.
+
 Optional. With an ntfy server inside your tailnet, notifications never leave your own network and `ntfy.sh` and its limits are out of the picture. This plugin needs no change for it: it sends to whatever endpoint the ntfy app hands to Talaria.
 
-This setup has not been tested with the plugin yet. What it takes:
+What it takes:
 
 1. **Run ntfy** on a machine in your tailnet; the Hermes machine itself is fine. See [ntfy's install guide](https://docs.ntfy.sh/install/).
 2. **Give it HTTPS through Tailscale**, so the plugin's default (`https://` endpoints only) holds. With MagicDNS and HTTPS certificates turned on for the tailnet, [`tailscale serve`](https://tailscale.com/kb/1312/serve) puts the ntfy port behind `https://<machine>.<tailnet>.ts.net` with a real certificate.
@@ -81,7 +141,41 @@ This setup has not been tested with the plugin yet. What it takes:
 4. **If you turned on access control in ntfy**, let anyone publish to UnifiedPush topics: `ntfy access '*' 'up*' write-only`. The topic name is the secret, as on `ntfy.sh`.
 5. **In the ntfy app on each device**, set that address as the default server, then turn real-time notifications in Talaria off and on, so each device registers an endpoint on your server.
 
-Things to know:
+### Example: ntfy in Docker behind tailscale serve
+
+**TL;DR:** three commands on the Hermes machine, two settings on the phone.
+
+This is the setup the plugin has been used with: Hermes installed directly on a Mac, ntfy in Docker on the same machine, and the phone on the same tailnet. Replace `<machine>.<tailnet>.ts.net` with the machine's tailnet name (`tailscale status` shows it), and `8447` with any HTTPS port `tailscale serve status` does not list yet.
+
+```sh
+# 1. ntfy, on loopback only, told which address devices will use
+docker run -d --name ntfy --restart unless-stopped \
+  -p 127.0.0.1:2586:80 \
+  -v ntfy-cache:/var/cache/ntfy \
+  -e NTFY_BASE_URL=https://<machine>.<tailnet>.ts.net:8447 \
+  -e NTFY_BEHIND_PROXY=true \
+  -e NTFY_CACHE_FILE=/var/cache/ntfy/cache.db \
+  binwiederhier/ntfy serve
+
+# 2. HTTPS inside the tailnet only, with Tailscale's certificate
+tailscale serve --bg --https=8447 http://127.0.0.1:2586
+
+# 3. Check it through the address the phone will use
+curl https://<machine>.<tailnet>.ts.net:8447/v1/health    # {"healthy":true,...}
+```
+
+On the phone, with Tailscale connected:
+
+1. In the ntfy app: Settings, Default server, `https://<machine>.<tailnet>.ts.net:8447`.
+2. In Talaria: Settings, Notifications, Real-time notifications. Turn it on, or off and on again if it was on, so the device registers on your server.
+
+The server takes no sign-in here: any device in the tailnet can publish and subscribe, and the topic name is the secret, as on `ntfy.sh`. Nothing is reachable from outside the tailnet, because `tailscale serve` (unlike `tailscale funnel`) stays inside it. The plugin's `allow_http_endpoints` stays `false`: the address is `https://`.
+
+To undo it: `tailscale serve --https=8447 off` and `docker rm -f ntfy`.
+
+Not tried: Hermes in a Docker container reaching the tailnet address.
+
+### Things to know
 
 - **Each device has to stay connected to Tailscale.** While it is not, no push arrives; Talaria's own check still brings the report later. Android runs one VPN at a time.
 - **The Hermes machine has to reach the ntfy address.** With Hermes in a Docker container, check from inside the container that the tailnet name resolves and answers.
