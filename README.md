@@ -11,7 +11,7 @@ Talaria works without this plugin: it checks for finished scheduled reports and 
 - Optional: your own ntfy server inside a tailnet, so that nothing leaves your network and there is no daily limit.
 - Not sure which? Give [the prompt below](#let-your-hermes-set-it-up) to your Hermes: it looks at your setup and suggests one.
 
-Status: first version, not released yet. It has been used on one Android phone with a self-hosted ntfy behind Tailscale ([the example below](#example-ntfy-in-docker-behind-tailscale-serve)), and against a local push server. It has not been tried on a phone through `ntfy.sh` yet.
+Status: first version, not released yet. It has been used on one Android phone through `ntfy.sh`, and against a local push server. The self-hosted setup in [the example below](#example-ntfy-in-docker-behind-tailscale-serve) has been set up and answers inside its tailnet, but no phone has received a push through it yet.
 
 ## What you install
 
@@ -145,7 +145,7 @@ What it takes:
 
 **TL;DR:** three commands on the Hermes machine, two settings on the phone.
 
-This is the setup the plugin has been used with: Hermes installed directly on a Mac, ntfy in Docker on the same machine, and the phone on the same tailnet. Replace `<machine>.<tailnet>.ts.net` with the machine's tailnet name (`tailscale status` shows it), and `8447` with any HTTPS port `tailscale serve status` does not list yet.
+The commands were run as written on a Mac with Hermes installed directly on it, and the server answered through the tailnet address. A push from the plugin to a phone through it has not been tried yet. Replace `<machine>.<tailnet>.ts.net` with the machine's tailnet name (`tailscale status` shows it), and `8447` with any HTTPS port `tailscale serve status` does not list yet.
 
 ```sh
 # 1. ntfy, on loopback only, told which address devices will use
