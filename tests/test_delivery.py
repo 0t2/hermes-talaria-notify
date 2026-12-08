@@ -4,7 +4,7 @@ import time
 import pytest
 
 from talaria_notify import delivery, relay as relay_module, store, webpush
-from helpers import Device, PushServer
+from helpers import Device, PushServer, RawServer
 
 
 @pytest.fixture
@@ -17,6 +17,11 @@ def server():
 @pytest.fixture(autouse=True)
 def quick_retries(monkeypatch):
     monkeypatch.setattr(delivery, "RETRY_DELAYS", (0.05, 0.05, 0.05))
+
+
+@pytest.fixture(autouse=True)
+def http_endpoints(monkeypatch):
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")  # the push server here has no TLS
 
 
 def register(agent, device_id, device, endpoint, **more):
@@ -219,3 +224,128 @@ def test_status_never_holds_an_endpoint_or_a_key(server):
     text = json.dumps(relay.status())
     assert "secret-topic" not in text and device.target("x")["auth"] not in text
     assert relay.status()["last"]["default"]["phone-0001"]["host"] == "127.0.0.1"
+
+
+def test_an_http_endpoint_is_not_sent_to_once_the_switch_is_off(server, monkeypatch):
+    register("default", "phone-0001", Device(), server.url("/upA"))
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "0")
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY) == {"status": "failed", "devices": 1, "sent": 0}
+    assert server.received == []
+    assert "allow_http_endpoints" in relay.status()["last"]["default"]["phone-0001"]["reason"]
+    assert not delivery.send(Device().target("ftp://127.0.0.1/upA"), NOTIFY).ok  # whatever the file was made to say
+
+
+def test_an_attempt_ends_after_its_time_however_slowly_the_answer_comes(monkeypatch):
+    """The timeout of one read starts again with every byte; the attempt as a whole has one too."""
+    monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 0.6)
+
+    def a_byte_at_a_time(connection):
+        try:
+            for byte in b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n":
+                time.sleep(0.2)
+                connection.sendall(bytes([byte]))
+        except OSError:
+            pass
+
+    slow = RawServer(a_byte_at_a_time)
+    started = time.monotonic()
+    result = delivery.send(Device().target(slow.url("/upA")), NOTIFY)
+    assert time.monotonic() - started < 3
+    assert (result.ok, result.reason, result.retry) == (False, "TimeoutError", True)
+    slow.close()
+
+
+def test_a_retry_does_not_wait_for_one_that_gets_no_answer(server, monkeypatch):
+    monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 5)
+    silent, results = RawServer(), []
+    retrier = delivery.Retrier(lambda agent, device_id, target, result, final: results.append((device_id, result.ok)))
+    assert retrier.add("default", "tablet-001", Device().target(silent.url("/silent")), NOTIFY)
+    assert wait_for(lambda: silent.connections)  # that retry is on its way, and will hear nothing for 5 seconds
+    started = time.monotonic()
+    assert retrier.add("default", "phone-0001", Device().target(server.url("/upA")), NOTIFY)
+    assert wait_for(lambda: ("phone-0001", True) in results, seconds=2)
+    assert time.monotonic() - started < 2 and retrier.waiting() == 1
+    silent.close()
+
+
+def test_the_retries_that_wait_are_limited(monkeypatch):
+    monkeypatch.setattr(delivery, "RETRY_DELAYS", (60, 60, 60))
+    monkeypatch.setattr(delivery, "MAX_WAITING", 2)
+    retrier, target = delivery.Retrier(lambda *args: None), Device().target("http://127.0.0.1:9/upA")
+    assert retrier.add("default", "phone-0001", target, NOTIFY) and retrier.add("default", "phone-0002", target, NOTIFY)
+    assert not retrier.add("default", "phone-0003", target, NOTIFY)
+    assert retrier.waiting() == 2
+    assert not delivery.Retrier(lambda *args: None).add("default", "phone-0001", target, NOTIFY, attempt=4)  # none left
+
+
+def test_a_full_retry_queue_makes_the_first_failure_the_last(server, monkeypatch):
+    monkeypatch.setattr(delivery, "MAX_WAITING", 0)
+    register("default", "phone-0001", Device(), server.url("/flaky"))
+    server.answers["/flaky"] = [503]
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY)["status"] == "failed"
+    assert relay.status()["failed"] == 1 and relay.status()["last"]["default"]["phone-0001"]["retrying"] is False
+    time.sleep(0.3)
+    assert len(server.received) == 1
+
+
+def test_a_topic_without_a_subscriber_is_not_asked_again_at_once(server):
+    """ntfy's 507 for a UnifiedPush topic nobody listens to now: not a reason to forget the device."""
+    register("default", "phone-0001", Device(), server.url("/nobody"))
+    server.answers["/nobody"] = [507, 507]
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY)["status"] == "failed"
+    time.sleep(0.3)
+    assert len(server.received) == 1
+    assert store.devices("default")["phone-0001"]["failures"] == 1
+
+
+def test_a_quota_answer_says_nothing_about_the_device(server):
+    register("default", "phone-0001", Device(), server.url("/full"))
+    server.answers["/full"] = [429]
+    relay_module.Relay().deliver("default", NOTIFY)
+    assert "failures" not in store.devices("default")["phone-0001"]
+
+
+def test_a_device_that_keeps_failing_is_tried_once_in_a_while_until_it_answers(server, monkeypatch):
+    monkeypatch.setattr(store, "QUIET_AFTER_FAILURES", 2)
+    register("default", "phone-0001", Device(), server.url("/phone"))
+    register("default", "tablet-001", Device(), server.url("/tablet"))
+    server.answers["/tablet"] = [403, 403]
+    relay = relay_module.Relay()
+    for _ in range(2):
+        assert relay.deliver("default", NOTIFY) == {"status": "sent", "devices": 2, "sent": 1}
+    tablet = store.devices("default")["tablet-001"]
+    assert tablet["failures"] == 2 and tablet["failing_since"] <= tablet["failed_at"] and store.resting(tablet)
+    assert "failures" not in store.devices("default")["phone-0001"]
+
+    # Left out for now: the others still get theirs, and the answer still counts it.
+    assert relay.deliver("default", NOTIFY) == {"status": "sent", "devices": 2, "sent": 1}
+    assert server.paths().count("/tablet") == 2
+    store.remove("default", "phone-0001")
+    answer = relay.deliver("default", NOTIFY)
+    assert answer["status"] == "failed" and "tried again later" in answer["reason"] and server.paths().count("/tablet") == 2
+
+    # Its turn has come: one attempt, and no retries while it is failing.
+    monkeypatch.setattr(store, "PROBE_SECONDS", 0)
+    server.answers["/tablet"] = [503]
+    assert relay.deliver("default", NOTIFY) == {"status": "failed", "devices": 1, "sent": 0}
+    time.sleep(0.3)
+    assert server.paths().count("/tablet") == 3 and store.devices("default")["tablet-001"]["failures"] == 3
+
+    # It answers again: back to normal.
+    assert relay.deliver("default", NOTIFY)["status"] == "sent"
+    tablet = store.devices("default")["tablet-001"]
+    assert "failures" not in tablet and "failing_since" not in tablet and tablet["last_ok_at"] > 0
+    assert not store.failing(tablet)
+
+
+def test_a_registration_that_failed_for_too_long_is_removed(server, monkeypatch):
+    monkeypatch.setattr(store, "FORGET_AFTER_SECONDS", 0)
+    register("default", "phone-0001", Device(), server.url("/dead"))
+    server.answers["/dead"] = [403]
+    relay = relay_module.Relay()
+    relay.deliver("default", NOTIFY)
+    assert store.devices("default") == {}
+    assert relay.status()["last"]["default"]["phone-0001"]["removed"] is True

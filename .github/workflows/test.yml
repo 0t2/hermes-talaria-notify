@@ -1,0 +1,28 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest Python that Hermes runs on.
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      # Everything the tests use, so that none of them is skipped. The plugin itself declares no
+      # dependency: cryptography comes with Hermes.
+      - run: python -m pip install pytest cryptography fastapi httpx
+      # main is what people install: a test that did not run must not pass for one that did.
+      - run: python -m pytest --no-skips

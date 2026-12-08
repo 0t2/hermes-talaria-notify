@@ -1,5 +1,6 @@
 """The routes as the app calls them. Hermes puts its sign-in in front; that part is Hermes' own."""
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -9,7 +10,7 @@ fastapi = pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from helpers import Device, PushServer  # noqa: E402
+from helpers import Device, PushServer, lock_away  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,8 +52,10 @@ def test_register_list_and_remove(client):
     assert status.status_code == 200
     body = status.json()
     assert body["protocol"] == 1 and body["relay_url"] == f"http://127.0.0.1:8377/p/default/{token}"
-    assert body["relay"] == {"listening": False, "version": None, "restart_needed": False}
+    assert body["relay"] == {"listening": False, "version": None, "build": None, "restart_needed": False}
+    assert body["build"] == client.module.settings.BUILD and body["registrations"] == "ok"
     assert [(d["id"], d["host"], d["kinds"]) for d in body["devices"]] == [("phone-0001", "ntfy.sh", None), ("tablet-001", "ntfy.sh", ["delivery"])]
+    assert [(d["failures"], d["failing_since"], d["last_ok_at"], d["resting"]) for d in body["devices"]] == [(0, None, None, False)] * 2
     assert "upSECRET" not in status.text and phone.target("x")["auth"] not in status.text
 
     alice = client.get(f"{BASE}/alice/status").json()
@@ -67,8 +70,14 @@ def test_status_reports_the_relay_and_a_version_that_needs_a_restart(client, mon
         "name": "talaria-notify", "version": "0.0.9", "last": {"default": {"phone-0001": {"ok": True, "reason": "HTTP 201"}}}})
     client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("https://ntfy.sh/upA"))
     body = client.get(f"{BASE}/default/status").json()
-    assert body["relay"] == {"listening": True, "version": "0.0.9", "restart_needed": True}
+    assert body["relay"] == {"listening": True, "version": "0.0.9", "build": None, "restart_needed": True}
     assert body["devices"][0]["last"] == {"ok": True, "reason": "HTTP 201"}
+    # The same version from another copy of the code: Hermes installs the repository's HEAD.
+    here = {"name": "talaria-notify", "version": module.settings.VERSION}
+    for build, needed in ((module.settings.BUILD, False), ("0123456789ab", True), (None, True)):
+        monkeypatch.setattr(module.cli, "ask_relay", lambda *a, **k: dict(here, build=build))
+        assert client.get(f"{BASE}/default/status").json()["relay"] == {
+            "listening": True, "version": module.settings.VERSION, "build": build, "restart_needed": needed}
     monkeypatch.setattr(module.cli, "ask_relay", lambda *a, **k: {"name": "something-else"})
     assert client.get(f"{BASE}/default/status").json()["relay"]["listening"] is False
 
@@ -87,6 +96,62 @@ def test_a_bad_registration_says_which_rule_without_the_value(client):
     answer = client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("http://ntfy.lan/upSECRET"))
     assert answer.status_code == 400 and answer.json() == {"detail": "endpoint must be https"}
     assert client.put(f"{BASE}/default/devices/phone-0001", json=["not", "an", "object"]).status_code in (400, 422)
+
+
+@pytest.mark.parametrize("change", [
+    lambda target: dict(target, p256dh="!" * 5000 + target["p256dh"]),
+    lambda target: dict(target, auth=target["auth"] + "\n"),
+    lambda target: dict(target, p256dh=["a", "list"]),
+])
+def test_keys_in_another_form_are_refused(client, change):
+    answer = client.put(f"{BASE}/default/devices/phone-0001", json=change(Device().target("https://ntfy.sh/upA")))
+    assert answer.status_code == 400 and answer.json() == {"detail": "keys are not base64url of the right length"}
+    assert client.get(f"{BASE}/default/status").json()["devices"] == []
+
+
+def test_status_says_when_the_registrations_are_damaged_and_registering_starts_anew(client, data_dir):
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "devices.json").write_text("{not json")
+    body = client.get(f"{BASE}/default/status").json()
+    assert body["registrations"] == "damaged" and body["devices"] == [] and body["relay_url"]
+    assert client.post(f"{BASE}/default/devices/phone-0001/test").status_code == 500
+    assert client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("https://ntfy.sh/upA")).status_code == 200
+    body = client.get(f"{BASE}/default/status").json()
+    assert body["registrations"] == "ok" and [d["id"] for d in body["devices"]] == ["phone-0001"]
+    assert (data_dir / "devices.json.corrupt").read_text() == "{not json"
+
+
+def test_status_says_when_the_registrations_cannot_be_opened(client, data_dir):
+    lock_away(data_dir / "devices.json")
+    body = client.get(f"{BASE}/default/status").json()
+    assert body["registrations"] == "unreadable" and body["devices"] == []
+
+
+def test_a_relay_token_that_cannot_be_opened_is_an_error_and_is_kept(client, data_dir):
+    token = client.module.store.relay_token()
+    if os.geteuid() == 0:
+        lock_away(data_dir / "relay-token")
+    else:
+        (data_dir / "relay-token").chmod(0)
+    answer = client.get(f"{BASE}/default/status")
+    assert answer.status_code == 500 and answer.json()["detail"].startswith("relay-token cannot be opened (")
+    assert token not in answer.text
+    if os.geteuid() != 0:
+        (data_dir / "relay-token").chmod(0o600)
+        assert client.get(f"{BASE}/default/status").json()["relay_url"].endswith(token)
+
+
+def test_status_tells_how_a_device_has_been_doing(client):
+    store = client.module.store
+    client.put(f"{BASE}/default/devices/phone-0001", json=Device().target("https://ntfy.sh/upA"))
+    for _ in range(store.QUIET_AFTER_FAILURES):
+        store.note("default", "phone-0001", "https://ntfy.sh/upA", False)
+    device = client.get(f"{BASE}/default/status").json()["devices"][0]
+    assert device["failures"] == store.QUIET_AFTER_FAILURES and device["failing_since"] > 0 and device["resting"] is True
+    assert device["last_ok_at"] is None
+    store.note("default", "phone-0001", "https://ntfy.sh/upA", True)
+    device = client.get(f"{BASE}/default/status").json()["devices"][0]
+    assert (device["failures"], device["failing_since"], device["resting"]) == (0, None, False) and device["last_ok_at"] > 0
 
 
 def test_the_relay_address_fits_what_the_connector_was_seen_to_take(client):
@@ -120,6 +185,17 @@ def test_the_test_route_sends_to_that_device_only(client, monkeypatch):
     assert server.paths() == ["/phone"]
     assert b'"kind": "test"' in phone.open(server.received[0][2])
     assert client.post(f"{BASE}/default/devices/unknown-device/test").status_code == 404
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "0")  # switched off since the device registered
+    refused = client.post(f"{BASE}/default/devices/phone-0001/test").json()
+    assert refused["sent"] is False and "allow_http_endpoints" in refused["reason"] and server.paths() == ["/phone"]
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
+    # A test that goes through ends a run of failures: the device is sent to again.
+    store = client.module.store
+    for _ in range(store.QUIET_AFTER_FAILURES):
+        store.note("default", "phone-0001", server.url("/phone"), False)
+    assert client.get(f"{BASE}/default/status").json()["devices"][0]["resting"] is True
+    assert client.post(f"{BASE}/default/devices/phone-0001/test").json()["sent"] is True
+    assert client.get(f"{BASE}/default/status").json()["devices"][0]["resting"] is False
     server.answers["/tablet"] = [410]
     assert client.post(f"{BASE}/default/devices/tablet-001/test").json()["removed"] is True
     assert [d["id"] for d in client.get(f"{BASE}/default/status").json()["devices"]] == ["phone-0001"]

@@ -10,8 +10,17 @@ from . import settings, store
 
 
 def ask_relay(path: str = "/status", timeout: float = 3) -> dict | None:
+    """What the relay on this machine answers; None when nothing answers as it would. `/status`
+    is asked with the key made from the relay token: without it the relay says only that it is
+    there. Straight to loopback: a proxy named in the environment is not for this."""
     try:
-        with urllib.request.urlopen(settings.relay_base() + path, timeout=timeout) as response:
+        request = urllib.request.Request(settings.relay_base() + path)
+        if path == "/status":
+            try:
+                request.add_header("Authorization", f"Bearer {store.status_key()}")
+            except OSError:
+                pass  # the token cannot be read, which `doctor` and the routes say themselves
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
             answer = json.loads(response.read())
         return answer if isinstance(answer, dict) else None
     except Exception:
@@ -41,6 +50,12 @@ def connector_on_disk() -> tuple[bool | None, str | None]:
         return None, None
 
 
+def _named(error: Exception) -> str:
+    """An error for a line of output: what `store` says of a file it cannot use (its name and
+    what is wrong, never what it holds), otherwise the kind of error alone."""
+    return str(error) if isinstance(error, store.Unreadable) else type(error).__name__
+
+
 def _major(version: str | None) -> int | None:
     found = re.match(r"\d+", version or "")
     return int(found.group()) if found else None
@@ -64,6 +79,9 @@ def doctor(has_connector: bool | None, installed: bool | None = None, version: s
     except Exception:
         line(False, "the `cryptography` package is missing from this Hermes; notifications cannot be encrypted")
 
+    for problem in settings.problems():
+        line(False, problem)
+
     if has_connector is None:
         line(None, "could not tell whether the Hermes Mobile plugin is loaded")
     elif not has_connector and installed is False:
@@ -84,29 +102,47 @@ def doctor(has_connector: bool | None, installed: bool | None = None, version: s
         else:
             line(True, f"Hermes Mobile plugin ({named}) is loaded")
 
+    try:
+        store.relay_token()
+    except Exception as error:
+        line(False, f"the relay token cannot be read ({_named(error)}): the relay answers no notification "
+                    "until it can. It is not made anew, which would unpair every profile")
+
     status = ask_relay()
     if status is None or status.get("name") != settings.NAME:
-        line(False, f"nothing answers as the relay on {settings.relay_base()} "
-                    "(is the gateway running? is another program using the port?)")
+        line(False, f"nothing answers as the relay on {settings.relay_base()} (is the gateway running? "
+                    "is another program using the port? after a change of `port`, restart Hermes)")
+    elif "pid" not in status:
+        line(False, f"the relay on {settings.relay_base()} does not know this Hermes home's token: "
+                    "it belongs to another Hermes, or the token cannot be read")
     elif status.get("pid") == os.getpid():
         # Every process that loads the plugin tries to hold the port, this command too.
         line(False, f"the relay on {settings.relay_base()} is this command's own and ends with it: "
                     "the gateway is not running, so nothing forwards notifications")
     else:
         line(True, f"relay listening on {settings.relay_base()} (pid {status.get('pid')})")
-        same = status.get("version") == settings.VERSION
-        line(same, "the relay runs this version" if same else
-             f"the relay still runs {status.get('version')}: restart the gateway (`hermes gateway restart`)")
+        # The version alone does not tell two copies apart: Hermes installs the repository's HEAD.
+        same = (status.get("version"), status.get("build")) == (settings.VERSION, settings.BUILD)
+        line(same, "the relay runs this copy of the plugin" if same else
+             f"the relay still runs an older copy ({status.get('version')}): restart the gateway (`hermes gateway restart`)")
 
     try:
         registered = store.agents()
+        failing = {(agent, device_id): target.get("failures") for agent in registered
+                   for device_id, target in store.devices(agent).items()
+                   if isinstance(target, dict) and store.failing(target)}
     except Exception as error:
         registered = None
-        line(False, f"the registrations cannot be read ({type(error).__name__})")
+        line(False, f"the registrations cannot be read ({_named(error)}): nothing is forwarded until they can"
+             + ("; the next device to register starts a new file and keeps this one as devices.json.corrupt"
+                if isinstance(error, store.Damaged) else ""))
     if registered is not None:
         if registered:
             for agent, count in sorted(registered.items()):
                 line(True, f"agent {agent}: {count} device(s) registered")
+            for (agent, device_id), failures in sorted(failing.items()):
+                line(None, f"{agent}/{device_id[:8]}: the last {failures} notifications did not arrive; "
+                           "it is tried again every 15 minutes, and forgotten after 30 days of this")
         else:
             line(None, "no device is registered yet: turn on real-time notifications in the Talaria app")
 

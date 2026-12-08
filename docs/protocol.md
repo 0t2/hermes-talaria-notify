@@ -16,17 +16,28 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 {
   "protocol": 1,
   "version": "0.1.0",
-  "relay": {"listening": true, "version": "0.1.0", "restart_needed": false},
+  "build": "3f9c2ab41d07",
+  "relay": {"listening": true, "version": "0.1.0", "build": "3f9c2ab41d07", "restart_needed": false},
   "relay_url": "http://127.0.0.1:8377/p/default/Zq3…",
   "allow_http_endpoints": false,
+  "registrations": "ok",
   "devices": [
     {"id": "…", "host": "ntfy.sh", "registered_at": 1796800000, "kinds": null,
-     "last": {"at": 1796800100, "ok": true, "reason": "HTTP 201", "host": "ntfy.sh", "retrying": false, "removed": false}}
+     "last": {"at": 1796800100, "ok": true, "reason": "HTTP 201", "host": "ntfy.sh", "retrying": false, "removed": false},
+     "last_ok_at": 1796800100, "failures": 0, "failing_since": null, "resting": false}
   ]
 }
 ```
 
-`last` is the latest push to that device since the relay started, or `null`. `restart_needed` is true after an update until the dashboard or gateway restarts.
+`last` is the latest push to that device since the relay started, or `null`.
+
+`restart_needed` is true after an update until the dashboard or gateway restarts. `build` names the copy of the plugin's code that answers: Hermes installs the repository's HEAD, so two copies of one `version` can differ, and `restart_needed` compares both. An app has no use for `build` beyond showing it.
+
+`registrations` is `"ok"`, `"damaged"` or `"unreadable"`: what the plugin can do with its file of registrations. In the last two `devices` is empty though devices may have registered, and nothing is forwarded. A `PUT` mends a damaged file (the devices in the old one have to register again); an unreadable one has to be put right on the Hermes host.
+
+For each device, kept across restarts: `last_ok_at` is when a push last went through (written at most once an hour, `null` before the first), `failures` the number of notifications in a row that did not reach it, `failing_since` when that run began. `resting` is true while the plugin leaves the device out: after 5 failures in a row it is tried once every 15 minutes until a push goes through, and after 30 days of that the registration is removed. A `PUT` for the device, or a test that is sent, ends the run.
+
+The fields `build`, `relay.build`, `registrations`, `last_ok_at`, `failures`, `failing_since` and `resting` came after the first copies of protocol 1: an app treats them as absent when they are, and ignores fields it does not know.
 
 `relay_url` is `http://127.0.0.1:<port>/p/<agent>/<token>`, at most 160 characters. Hand it to the Hermes Mobile plugin as it is and do not take it apart: the last part is a secret the plugin made for this Hermes, and the relay answers `404` to a path without it. Keep it out of logs. It changes when the port is changed or the token is made anew; a profile whose pairing holds another address than the one status gives now is to be paired again (step 4 below).
 
@@ -36,7 +47,9 @@ Body: `{"endpoint": "<UnifiedPush endpoint>", "p256dh": "<base64url>", "auth": "
 
 Answers `{"devices": <count>, "relay_url": "…"}`. `400` names the rule that was broken, never the value. Sending it again replaces the registration, which is what to do when the distributor gives a new endpoint.
 
-Among the rules: the endpoint is `https://` (or `http://` where `allow_http_endpoints` is true), it is not the plugin's own relay, an agent holds at most 16 devices, and at most 64 agents hold devices.
+Among the rules: the endpoint is `https://` (or `http://` where `allow_http_endpoints` is true), it is ASCII (a host name with other letters in its `xn--` form), it is not the plugin's own relay, an agent holds at most 16 devices, and at most 64 agents hold devices. `p256dh` is the 65 bytes of an uncompressed P-256 public key and `auth` 16 bytes, each as base64url with or without its padding and with nothing else in the text: 87 and 22 characters unpadded. A key that is not a point on the curve is refused.
+
+`http://` endpoints are sent to only while `allow_http_endpoints` is true, whenever they registered.
 
 ### `DELETE agents/{agent}/devices/{device_id}`
 
@@ -45,6 +58,8 @@ Answers `{"devices": <remaining>}`.
 ### `POST agents/{agent}/devices/{device_id}/test`
 
 Sends one test message to that device. Answers `{"sent": true, "reason": "HTTP 201", "host": "ntfy.sh", "removed": false}`.
+
+`500` when `registrations` is not `"ok"`.
 
 `"sent": true` says that the push server took the message, not that the device showed anything. The test message has no sealed part (the plugin does not hold the `preview_key`), so an app that follows "What arrives" below drops it. Talaria for Android does; what the route tells is that the endpoint and the server work.
 
