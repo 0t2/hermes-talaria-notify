@@ -1,0 +1,17 @@
+name: talaria-notify
+label: Talaria Notify
+kind: standalone
+version: "0.1.0"
+manifest_version: 2
+requires_hermes: ">=0.23.6"
+license: MIT
+homepage: https://github.com/0t2/hermes-talaria-notify
+tags: [notifications, unifiedpush, ntfy, android]
+description: "Real-time notifications for Talaria: forwards what the Hermes Mobile plugin sends to the UnifiedPush endpoints (ntfy) of your devices."
+author: 0t2
+requires_plugins:
+  - id: hermes-mobile-app-connector
+    version_range: ">=2.0,<3"
+config_schema:
+  port: {type: int, default: 8377, description: "Loopback port of the relay"}
+  allow_http_endpoints: {type: bool, default: false, description: "Also send to http:// endpoints (a self-hosted ntfy without TLS)"}
