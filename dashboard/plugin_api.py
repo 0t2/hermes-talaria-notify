@@ -1,0 +1,94 @@
+"""Routes the Talaria apps call, under /api/plugins/talaria-notify/ and behind the dashboard sign-in.
+
+The profile is called `agent` here on purpose. Hermes reads a parameter named `profile`, in the
+path or the query, as "hand this request to that profile's own plugins", and answers "Plugin not
+found" for a profile that has not installed this one. With another name, the copy installed in
+the default profile registers devices for every profile.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import sys
+import time
+import types
+from pathlib import Path
+
+from fastapi import APIRouter, Body, HTTPException
+
+# Hermes imports this file alone, by path. The rest of the plugin is loaded beside it as a package
+# of its own name, so that the modules' relative imports work here too.
+_PACKAGE = "talaria_notify_routes"
+if _PACKAGE not in sys.modules:
+    _package = types.ModuleType(_PACKAGE)
+    _package.__path__ = [str(Path(__file__).resolve().parent.parent)]
+    sys.modules[_PACKAGE] = _package
+settings = importlib.import_module(f"{_PACKAGE}.settings")
+store = importlib.import_module(f"{_PACKAGE}.store")
+delivery = importlib.import_module(f"{_PACKAGE}.delivery")
+cli = importlib.import_module(f"{_PACKAGE}.cli")
+
+router = APIRouter()
+
+
+def _names(agent: str, device_id: str | None = None) -> None:
+    if not settings.AGENT_RE.fullmatch(agent):
+        raise HTTPException(400, "agent: not a profile name")
+    if device_id is not None and not settings.DEVICE_RE.fullmatch(device_id):
+        raise HTTPException(400, "device_id: 8 to 64 characters of A-Z a-z 0-9 _ -")
+
+
+@router.get("/agents/{agent}/status")
+def status(agent: str):
+    """What the app needs to pair, and how the last pushes went. Never an endpoint or a key."""
+    _names(agent)
+    relay = cli.ask_relay()
+    relay_ok = bool(relay) and relay.get("name") == settings.NAME
+    last = ((relay or {}).get("last") or {}).get(agent, {}) if relay_ok else {}
+    devices = [{"id": device_id, "host": store.host_of(target), "registered_at": target.get("registered_at"),
+                "kinds": target.get("kinds"), "last": last.get(device_id)} for device_id, target in sorted(store.devices(agent).items())]
+    return {
+        "protocol": settings.PROTOCOL,
+        "version": settings.VERSION,
+        "relay": {"listening": relay_ok, "version": relay.get("version") if relay_ok else None,
+                  # The routes are replaced only when the dashboard or gateway restarts; the relay at once.
+                  "restart_needed": relay_ok and relay.get("version") != settings.VERSION},
+        "relay_url": settings.relay_url(agent),
+        "allow_http_endpoints": settings.allow_http_endpoints(),
+        "devices": devices,
+    }
+
+
+@router.put("/agents/{agent}/devices/{device_id}")
+def put_device(agent: str, device_id: str, target: dict = Body(...)):
+    """Register a device, or replace its registration: {"endpoint", "p256dh", "auth"}, and
+    optionally "kinds": the only notification kinds to send it (to stay inside a push server's
+    daily limit, for instance)."""
+    _names(agent, device_id)
+    try:
+        count = store.put(agent, device_id, store.check_target(target, allow_http=settings.allow_http_endpoints()))
+    except store.TargetError as error:
+        raise HTTPException(400, str(error)) from None
+    return {"devices": count, "relay_url": settings.relay_url(agent)}
+
+
+@router.delete("/agents/{agent}/devices/{device_id}")
+def delete_device(agent: str, device_id: str):
+    """Remove a device. `devices` is what remains: at 0 the app also unpairs the profile."""
+    _names(agent, device_id)
+    return {"devices": store.remove(agent, device_id)}
+
+
+@router.post("/agents/{agent}/devices/{device_id}/test")
+def test_device(agent: str, device_id: str):
+    """Send one test message straight to this device, without the Hermes Mobile plugin."""
+    _names(agent, device_id)
+    target = store.devices(agent).get(device_id)
+    if target is None:
+        raise HTTPException(404, "this device is not registered")
+    body = json.dumps({"kind": "test", "title": "Talaria", "body": "Test notification",
+                       "talaria": {"test": True, "sent_at": int(time.time())}}).encode()
+    result = delivery.send(target, body)
+    if result.gone:
+        store.remove(agent, device_id, endpoint=target["endpoint"])
+    return {"sent": result.ok, "reason": result.reason, "host": store.host_of(target), "removed": result.gone}

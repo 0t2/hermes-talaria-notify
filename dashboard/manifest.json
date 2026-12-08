@@ -1,0 +1,9 @@
+{
+  "name": "talaria-notify",
+  "label": "Talaria Notify",
+  "description": "Devices that receive real-time notifications",
+  "version": "0.1.0",
+  "icon": "Bell",
+  "tab": {"hidden": true},
+  "api": "plugin_api.py"
+}
