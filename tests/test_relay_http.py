@@ -57,14 +57,37 @@ def paired(agent="default") -> str:
     return f"/p/{agent}/{store.relay_token()}"
 
 
+def at_rest(seconds=5) -> None:
+    """Waits until the relay handles no request. A caller has its answer a moment before its
+    place among the `MAX_REQUESTS` is given back, so a test that counts places waits for that
+    before it takes one."""
+    deadline = time.time() + seconds
+    while time.time() < deadline and any("process_request_thread" in thread.name for thread in threading.enumerate()):
+        time.sleep(0.005)
+
+
 def wait_listening(port, seconds=5):
     deadline = time.time() + seconds
     while time.time() < deadline:
         try:
-            return call(port, "/health")
+            answer = call(port, "/health")
         except OSError:
             time.sleep(0.05)
+            continue
+        at_rest()
+        return answer
     raise AssertionError("the relay did not come up")
+
+
+def answers_again(port, seconds=5) -> bool:
+    """Whether the relay takes a request within `seconds`: a place that was held is free again.
+    One answer settles it; asking once more at once could meet the place of the request before."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if call(port, "/health")[0] == 200:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 @pytest.fixture
@@ -194,10 +217,7 @@ def test_only_so_many_requests_are_handled_at_once(port, monkeypatch):
     finally:
         for held in silent:
             held.close()
-    deadline = time.time() + 5
-    while time.time() < deadline and call(port, "/health")[0] != 200:
-        time.sleep(0.05)
-    assert call(port, "/health")[0] == 200
+    assert answers_again(port)
 
 
 @pytest.mark.parametrize("opening", [b"", b"POST /p/default/token/notify HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nab"])
@@ -211,7 +231,7 @@ def test_a_caller_that_stops_talking_is_let_go(port, monkeypatch, opening):
         if opening:
             stalled.sendall(opening.replace(b"Host: x", b"Host: 127.0.0.1:%d" % port))
         assert stalled.recv(1024) == b""  # closed by the relay, with nothing said
-        assert call(port, "/health")[0] == 200  # and its place is free again
+        assert answers_again(port)  # and its place is free again
 
 
 def test_a_path_without_the_token_is_not_there(port):
@@ -338,10 +358,7 @@ def test_a_request_that_comes_a_byte_at_a_time_is_let_go(port, monkeypatch, at_o
         except ConnectionError:
             said = b""  # the relay hung up while more was being sent
         assert said == b"" and time.monotonic() - started < 4  # closed, with nothing said
-    deadline = time.time() + 5
-    while time.time() < deadline and call(port, "/health")[0] != 200:
-        time.sleep(0.05)
-    assert call(port, "/health")[0] == 200  # its place is free again
+    assert answers_again(port)  # its place is free again
 
 
 def test_a_copy_told_to_stop_while_it_takes_the_port_lets_go_of_it(port, monkeypatch):
