@@ -1,8 +1,32 @@
+<div align="center">
+
+<img src="docs/images/icon.svg" width="72" height="72" alt="">
+
 # Talaria Notify
 
-Real-time notifications for [Talaria](https://github.com/0t2/hermes-talaria-android), the Android client for [Hermes Agent](https://github.com/NousResearch/hermes-agent).
+**Real-time notifications for Talaria**
 
-Talaria works without this plugin: it checks for finished scheduled reports and replies by itself, a few minutes late. With the plugin installed on your Hermes, the notification arrives within seconds, on every device you registered.
+A plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that sends notifications to the [Talaria](https://github.com/0t2/hermes-talaria-android) Android app as they happen.<br>
+No server of its own: it runs inside the Hermes you already have.
+
+<a href="README.md"><kbd>&nbsp;<b>English</b>&nbsp;</kbd></a>
+<a href="docs/README.zh-TW.md"><kbd>&nbsp;繁體中文&nbsp;</kbd></a>
+<a href="docs/README.zh-CN.md"><kbd>&nbsp;简体中文&nbsp;</kbd></a>
+<a href="docs/README.ja.md"><kbd>&nbsp;日本語&nbsp;</kbd></a>
+<a href="docs/README.ko.md"><kbd>&nbsp;한국어&nbsp;</kbd></a>
+<a href="docs/README.es.md"><kbd>&nbsp;Español&nbsp;</kbd></a>
+<a href="docs/README.pt-BR.md"><kbd>&nbsp;Português&nbsp;</kbd></a>
+<a href="docs/README.fr.md"><kbd>&nbsp;Français&nbsp;</kbd></a>
+<a href="docs/README.de.md"><kbd>&nbsp;Deutsch&nbsp;</kbd></a>
+<a href="docs/README.it.md"><kbd>&nbsp;Italiano&nbsp;</kbd></a>
+
+[Install](#install) · [Changelog](CHANGELOG.md) · [Talaria for Android](https://github.com/0t2/hermes-talaria-android) · [Talaria for the web](https://github.com/0t2/hermes-talaria-web)
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+</div>
+
+<br>
 
 **TL;DR**
 
@@ -11,7 +35,10 @@ Talaria works without this plugin: it checks for finished scheduled reports and 
 - Optional: your own ntfy server inside a tailnet, so that nothing leaves your network and there is no daily limit.
 - Not sure which? Give [the prompt below](#let-your-hermes-set-it-up) to your Hermes: it looks at your setup and suggests one.
 
-Status: first version, not released yet. It has been used on one Android phone, through `ntfy.sh` and through a self-hosted ntfy behind Tailscale ([the example below](#example-ntfy-in-docker-behind-tailscale-serve)), and against a local push server.
+> [!NOTE]
+> Talaria is an unofficial client. It is not made, endorsed or supported by Nous Research.
+
+Talaria works without this plugin: it checks for finished scheduled reports and replies by itself, a few minutes late. With the plugin installed on your Hermes, the notification arrives within seconds, on every device you registered.
 
 ## What you install
 
@@ -227,6 +254,14 @@ Every pull request runs the same on GitHub (`.github/workflows/test.yml`). Befor
 
 See [AGENTS.md](AGENTS.md) for what must stay true when changing the code.
 
-## Licence
+## Status
 
-MIT.
+First version, not released yet. It has been used on one Android phone, through `ntfy.sh` and through a self-hosted ntfy behind Tailscale ([the example above](#example-ntfy-in-docker-behind-tailscale-serve)), and against a local push server.
+
+## Acknowledgements
+
+Talaria is inspired by [hermes-conduit](https://github.com/kaishi00/hermes-conduit), the iOS client by kaishi00, and built from scratch against the native Hermes API. It is named after the winged sandals of Hermes. [Hermes Agent](https://github.com/NousResearch/hermes-agent) is by Nous Research. The pushes travel by [UnifiedPush](https://unifiedpush.org) and [ntfy](https://ntfy.sh).
+
+## License
+
+[MIT](LICENSE), as [hermes-conduit](https://github.com/kaishi00/hermes-conduit) is. The plugin bundles no third-party code: it uses the `cryptography` and FastAPI packages that come with Hermes.
