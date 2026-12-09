@@ -25,9 +25,11 @@ Update `README.md`, `docs/protocol.md` and `CHANGELOG.md` in the same change. A 
 
 ## Checking a change
 
+Talaria Notify supports and is tested on Hermes 0.23.6 and 1.0.0. Before opening a PR with a code change, run pytest and verify the plugin on both versions.
+
 ```sh
 python -m pytest --no-skips    # needs pytest, cryptography, fastapi and httpx
 hermes plugins validate .      # by hand: CI has no Hermes to run it with
 ```
 
-Then in a throwaway Hermes container: install, register a device against a local push server, `hermes send -t push "test"`.
+In a throwaway container for each Hermes version, install the plugin, run `hermes talaria-notify doctor`, register a device against a local push server, and send one test notification with `hermes send -t push "test"`.
