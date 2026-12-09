@@ -32,7 +32,9 @@ Two ways to carry the push:
 
 **TL;DR:** two commands on the Hermes machine, then one switch in the app.
 
-Hermes 0.23.6 or later, with the built-in Hermes Mobile plugin (`hermes-mobile-app-connector`) enabled, which is the default.
+Talaria Notify supports and is tested on Hermes 0.23.6 and 1.0.0. It needs the Hermes Mobile plugin (`hermes-mobile-app-connector`) enabled. Hermes installs and enables it by default when it can download it.
+
+Hermes 0.23.6 gets the connector's entry from the live plugin catalog, so a fresh offline install has no connector. Hermes 1.0.0 includes the entry in its bundled catalog and still needs to download the plugin itself on a fresh install.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -61,7 +63,7 @@ https://github.com/0t2/hermes-talaria-notify first, then work through the steps 
 Ask me before anything that changes this machine outside Hermes.
 
 1. Check, and tell me what you found:
-   - your Hermes version (0.23.6 or later is needed) and whether the
+   - your Hermes version (the plugin is tested on 0.23.6 and 1.0.0) and whether the
      `hermes-mobile-app-connector` plugin is enabled;
    - whether you run on the host or inside a Docker container;
    - whether this machine has Tailscale (`tailscale status`) and Docker (`docker version`);
@@ -221,7 +223,7 @@ The routes and the message format are in [docs/protocol.md](docs/protocol.md).
 python -m pytest --no-skips    # needs pytest, cryptography, fastapi and httpx; without the last two the route tests are skipped
 ```
 
-Every pull request runs the same on GitHub (`.github/workflows/test.yml`).
+Every pull request runs the same on GitHub (`.github/workflows/test.yml`). Before opening a PR with a code change, run pytest and test on Hermes 0.23.6 and 1.0.0. On each version, install the plugin, run `hermes talaria-notify doctor`, and send one test notification to a device registered against a local push server with `hermes send -t push "test"`.
 
 See [AGENTS.md](AGENTS.md) for what must stay true when changing the code.
 
