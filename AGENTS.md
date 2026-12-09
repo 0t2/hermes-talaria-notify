@@ -21,7 +21,7 @@ This plugin runs inside other people's Hermes. Keep it small enough to review in
 
 ## When the behaviour changes
 
-Update `README.md`, `docs/protocol.md` and `CHANGELOG.md` in the same change. A change to a route or to what a device receives needs the Talaria apps to agree first: raise `PROTOCOL` only for a change an existing app cannot ignore.
+Update `README.md`, `docs/protocol.md` and `CHANGELOG.md` in the same change. The README is also kept in nine languages, `docs/README.<lang>.md` (`zh-TW`, `zh-CN`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de`, `it`): a change to `README.md` goes into each of them in the same change, with commands, file names and settings left as they are. The README keeps the same skeleton as the READMEs of Talaria for Android and Talaria for the web: the centred header (icon, title, tagline, two lines, language switcher, link row, licence badge), TL;DR and the note that Talaria is unofficial, then this plugin's own sections, and last Development, Status, Acknowledgements and License in that order. A change to a route or to what a device receives needs the Talaria apps to agree first: raise `PROTOCOL` only for a change an existing app cannot ignore.
 
 ## Checking a change
 
