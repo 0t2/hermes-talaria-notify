@@ -1,9 +1,19 @@
+import builtins
 import json
+import selectors
+import socket
+import ssl
+import threading
 import time
+from datetime import datetime, timedelta, timezone
+from ipaddress import IPv4Address
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
-from talaria_notify import delivery, relay as relay_module, store, webpush
+from talaria_notify import cli, delivery, relay as relay_module, store, webpush
 from helpers import Device, PushServer, RawServer
 
 
@@ -11,6 +21,29 @@ from helpers import Device, PushServer, RawServer
 def server():
     server = PushServer()
     yield server
+    server.close()
+
+
+@pytest.fixture
+def https_server(tmp_path, monkeypatch):
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Loopback test server")])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(IPv4Address("127.0.0.1"))]), critical=False)
+            .sign(key, hashes.SHA256()))
+    cert_file, key_file = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_file, key_file)
+    monkeypatch.setattr(delivery.urllib.request, "getproxies", lambda: {})
+    server = PushServer(context)
+    yield server, cert_file
     server.close()
 
 
@@ -50,6 +83,24 @@ def test_the_message_opens_with_the_device_keys_and_carries_the_push_headers(ser
     assert headers["user-agent"] == f"talaria-notify/{delivery.VERSION}"  # what the relay knows its own sends by
     assert len(body) <= webpush.MAX_BODY_BYTES
     assert device.open(body) == NOTIFY
+
+
+def test_a_trusted_https_server_receives_the_encrypted_push(https_server, monkeypatch):
+    server, cert_file = https_server
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_file))
+    device = Device()
+    result = delivery.send(device.target(server.url("/push")), NOTIFY)
+    assert result.ok and result.reason == "HTTP 201"
+    (path, headers, body), = server.received
+    assert path == "/push" and headers["content-encoding"] == "aes128gcm"
+    assert device.open(body) == NOTIFY
+
+
+def test_an_untrusted_https_server_receives_no_push(https_server):
+    server, _ = https_server
+    result = delivery.send(Device().target(server.url("/push")), NOTIFY)
+    assert not result.ok and result.retry
+    assert not server.received
 
 
 def test_every_device_of_the_agent_gets_it_and_other_agents_do_not(server):
@@ -230,10 +281,42 @@ def test_an_http_endpoint_is_not_sent_to_once_the_switch_is_off(server, monkeypa
     register("default", "phone-0001", Device(), server.url("/upA"))
     monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "0")
     relay = relay_module.Relay()
-    assert relay.deliver("default", NOTIFY) == {"status": "failed", "devices": 1, "sent": 0}
+    for _ in range(store.QUIET_AFTER_FAILURES + 1):
+        assert relay.deliver("default", NOTIFY) == {"status": "failed", "devices": 1, "sent": 0}
     assert server.received == []
     assert "allow_http_endpoints" in relay.status()["last"]["default"]["phone-0001"]["reason"]
+    assert "failures" not in store.devices("default")["phone-0001"]
     assert not delivery.send(Device().target("ftp://127.0.0.1/upA"), NOTIFY).ok  # whatever the file was made to say
+
+
+@pytest.mark.parametrize("problem", ["http_disabled", "cryptography_missing"])
+def test_a_local_problem_cannot_age_out_a_registration(server, monkeypatch, capsys, problem):
+    endpoint = server.url("/push")
+    register("default", "phone-0001", Device(), endpoint)
+    store.note("default", "phone-0001", endpoint, ok=False)
+    previous = store.devices("default")
+    monkeypatch.setattr(store, "FORGET_AFTER_SECONDS", 0)
+    if problem == "http_disabled":
+        monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "0")
+        reason = "allow_http_endpoints is off"
+    else:
+        original = builtins.__import__
+
+        def missing(name, *args, **kwargs):
+            if name.split(".")[0] == "cryptography":
+                raise ModuleNotFoundError
+            return original(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", missing)
+        reason = "could not encrypt (ModuleNotFoundError)"
+
+    relay = relay_module.Relay()
+    assert relay.deliver("default", NOTIFY)["status"] == "failed"
+    assert store.devices("default") == previous and not server.received
+    assert reason in relay.status()["last"]["default"]["phone-0001"]["reason"]
+    monkeypatch.setattr(cli, "ask_relay", lambda: dict(relay.status(), pid=1))
+    assert cli.doctor(True) == (problem == "cryptography_missing")
+    assert reason in capsys.readouterr().out
 
 
 def test_an_attempt_ends_after_its_time_however_slowly_the_answer_comes(monkeypatch):
@@ -254,6 +337,153 @@ def test_an_attempt_ends_after_its_time_however_slowly_the_answer_comes(monkeypa
     assert time.monotonic() - started < 3
     assert (result.ok, result.reason, result.retry) == (False, "TimeoutError", True)
     slow.close()
+
+
+@pytest.mark.parametrize("silent_addresses", [1, 3])
+def test_a_silent_address_leaves_time_for_the_next_address(server, monkeypatch, silent_addresses):
+    monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 0.6)
+    dead = ("192.0.2.1", server.port)  # simulated below, so no packet leaves this machine
+    live = ("127.0.0.1", server.port)
+
+    class Socket(socket.socket):
+        silent = False
+
+        def connect(self, address):
+            if address != dead:
+                return super().connect(address)
+            self.silent = True
+            if self.gettimeout() == 0:
+                raise BlockingIOError
+            time.sleep(self.gettimeout())
+            raise TimeoutError
+
+    class Selector(selectors.DefaultSelector):
+        def select(self, timeout):
+            if any(key.fileobj.silent for key in self.get_map().values()):
+                time.sleep(timeout)
+                return []
+            return super().select(timeout)
+
+    def resolve(host, port, *args):
+        assert host == "push.example"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", address)
+                for address in [dead] * silent_addresses + [live]]
+
+    monkeypatch.setattr(socket, "socket", Socket)
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(selectors, "DefaultSelector", Selector)
+    monkeypatch.setattr(delivery.urllib.request, "getproxies", lambda: {})
+    started = time.monotonic()
+    result = delivery.send(Device().target(f"http://push.example:{server.port}/push"), NOTIFY)
+    elapsed = time.monotonic() - started
+    assert result.ok and len(server.received) == 1
+    assert elapsed < 0.8
+
+
+def test_name_resolution_uses_the_attempt_deadline(server, monkeypatch):
+    monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(delivery.urllib.request, "getproxies", lambda: {})
+    release, finished = threading.Event(), threading.Event()
+
+    def resolve(host, port, *args):
+        release.wait(1.5)
+        finished.set()
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", server.port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    try:
+        started = time.monotonic()
+        result = delivery.send(Device().target(f"http://push.example:{server.port}/push"), NOTIFY)
+        assert time.monotonic() - started < 0.7
+        assert not finished.is_set() and not server.received
+        assert (result.ok, result.reason, result.retry) == (False, "TimeoutError", True)
+    finally:
+        release.set()
+        assert finished.wait(1)
+
+
+def test_a_full_lookup_pool_is_retried_without_counting_against_the_device(server, monkeypatch):
+    slots = threading.BoundedSemaphore(1)
+    assert slots.acquire(blocking=False)
+    monkeypatch.setattr(delivery, "_LOOKUPS", slots)
+    register("default", "phone-0001", Device(), server.url("/push"))
+    previous = store.devices("default")
+    relay = relay_module.Relay()
+    try:
+        assert relay.deliver("default", NOTIFY) == {"status": "retrying", "devices": 1, "sent": 0}
+        assert wait_for(lambda: relay.status()["failed"] == 1)
+        last = relay.status()["last"]["default"]["phone-0001"]
+        assert last["reason"] == "too many name lookups are in progress" and not last["retrying"]
+        assert store.devices("default") == previous and not server.received
+    finally:
+        relay.stop()
+        slots.release()
+
+
+def test_the_tls_handshake_uses_the_time_left_after_resolution(monkeypatch):
+    monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 0.7)
+    monkeypatch.setattr(delivery.urllib.request, "getproxies", lambda: {})
+    hello, release = threading.Event(), threading.Event()
+
+    def silent_handshake(connection):
+        with connection:
+            if connection.recv(4096):
+                hello.set()
+                release.wait(2)
+
+    server = RawServer(silent_handshake)
+
+    def resolve(host, port, *args):
+        time.sleep(0.45)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", server.port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    try:
+        started = time.monotonic()
+        result = delivery.send(Device().target(f"https://push.example:{server.port}/push"), NOTIFY)
+        assert time.monotonic() - started < 1 and hello.is_set()
+        assert (result.ok, result.reason, result.retry) == (False, "TimeoutError", True)
+    finally:
+        release.set()
+        server.close()
+
+
+def test_stopping_interrupts_active_sends_and_drops_queued_work(monkeypatch):
+    monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 5)
+    monkeypatch.setattr(delivery, "RETRY_DELAYS", (0,))
+    monkeypatch.setattr(delivery, "RETRY_WORKERS", 1)
+    monkeypatch.setattr(relay_module, "SEND_WORKERS", 1)
+    closed = []
+
+    def no_answer(connection):
+        with connection:
+            while connection.recv(4096):
+                pass
+        closed.append(connection)
+
+    server = RawServer(no_answer)
+    relay = relay_module.Relay()
+    try:
+        before = set(threading.enumerate())
+        for device_id in ("phone-0001", "tablet-001"):
+            register("default", device_id, Device(), server.url("/push"))
+            target = store.devices("default")[device_id]
+            assert relay._retrier.add("default", device_id, target, NOTIFY)
+        answers = []
+        caller = threading.Thread(target=lambda: answers.append(relay.deliver("default", NOTIFY)), daemon=True)
+        caller.start()
+        assert wait_for(lambda: len(server.connections) == 2)
+        workers = {thread for thread in threading.enumerate()
+                   if thread not in before and thread.name in ("talaria-notify-send", "talaria-notify-retry")}
+        relay.stop()
+        caller.join(1)
+        assert answers == [{"status": "failed", "devices": 2, "sent": 0}]
+        assert wait_for(lambda: len(closed) == 2 and not any(t.is_alive() for t in workers), seconds=1)
+        assert len(server.connections) == 2 and relay.status()["waiting"] == 0
+        assert all("failures" not in target for target in store.devices("default").values())
+    finally:
+        relay.stop()
+        server.close()
 
 
 def test_a_retry_does_not_wait_for_one_that_gets_no_answer(server, monkeypatch):

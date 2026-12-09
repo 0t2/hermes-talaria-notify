@@ -37,6 +37,10 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 
 For each device, kept across restarts: `last_ok_at` is when a push last went through (written at most once an hour, `null` before the first), `failures` the number of notifications in a row that did not reach it, `failing_since` when that run began. `resting` is true while the plugin leaves the device out: after 5 failures in a row it is tried once every 15 minutes until a push goes through, and after 30 days of that the registration is removed. A `PUT` for the device, or a test that is sent, ends the run.
 
+A push blocked by `allow_http_endpoints` or by an encryption error is reported in `last` without advancing the device's failure count or removing its registration.
+
+When all name lookup slots are busy, `last.reason` reports `too many name lookups are in progress`. The usual retry limits apply, and this outcome leaves the device's failure count and registration unchanged.
+
 The fields `build`, `relay.build`, `registrations`, `last_ok_at`, `failures`, `failing_since` and `resting` came after the first copies of protocol 1: an app treats them as absent when they are, and ignores fields it does not know.
 
 `relay_url` is `http://127.0.0.1:<port>/p/<agent>/<token>`, at most 160 characters. Hand it to the Hermes Mobile plugin as it is and do not take it apart: the last part is a secret the plugin made for this Hermes, and the relay answers `404` to a path without it. Keep it out of logs. It changes when the port is changed or the token is made anew; a profile whose pairing holds another address than the one status gives now is to be paired again (step 4 below).
@@ -54,6 +58,8 @@ Among the rules: the endpoint is `https://` (or `http://` where `allow_http_endp
 ### `DELETE agents/{agent}/devices/{device_id}`
 
 Answers `{"devices": <remaining>}`.
+
+`500` when the registrations file is damaged or unreadable. A deletion leaves the file in place.
 
 ### `POST agents/{agent}/devices/{device_id}/test`
 
@@ -76,6 +82,8 @@ Sends one test message to that device. Answers `{"sent": true, "reason": "HTTP 2
 2. Where the answer says `"devices": 0`, also `DELETE /api/plugins/hermes-mobile-app-connector/pair?profile=<name>`.
 
 ## What arrives
+
+One delivery attempt has 10 seconds for name resolution, connection setup, sending and the push server's reply. Queued pushes are dropped when Hermes stops or unloads the plugin, and attempts in flight can be interrupted. Talaria's own check brings the report later.
 
 A Web Push message (`aes128gcm`, RFC 8291) for the device's keys. Decrypted, it is a JSON object in one of the forms below.
 

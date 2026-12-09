@@ -3,7 +3,9 @@ import importlib.util
 import json
 import re
 import socket
+import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -11,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from talaria_notify import settings
+from helpers import Device, PushServer, RawServer
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -89,16 +92,77 @@ def wait_for(condition, seconds=5):
     return condition()
 
 
-def test_unloading_the_plugin_stops_the_relay(plugin):
+def test_unloading_the_plugin_stops_the_relay(plugin, monkeypatch):
     """Turned off or removed while Hermes runs, it must not go on listening and sending."""
     ctx = Context()
     plugin.register(ctx)
     assert ctx.commands == ["talaria-notify"] and len(ctx.unload) == 1
     assert wait_for(lambda: answers(plugin.port))
-    ctx.unload[0]()
-    assert wait_for(lambda: not answers(plugin.port))
-    assert wait_for(lambda: free(plugin.port))
-    ctx.unload[0]()  # asked twice, as an unload followed by a newer copy's start does
+    relay = getattr(sys, "_talaria_notify_relay")
+    delivery, store = (sys.modules[f"{plugin.__name__}.{name}"] for name in ("delivery", "store"))
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
+    monkeypatch.setattr(delivery, "RETRY_DELAYS", (0.01, 10))
+    server = PushServer()
+    try:
+        server.answers["/push"] = [503, 503]
+        store.put("default", "phone-0001", Device().target(server.url("/push")))
+        existing = set(threading.enumerate())
+        assert relay.deliver("default", b"{}")["status"] == "retrying"
+
+        def retry_is_waiting():
+            with relay._retrier._wake:
+                return any(job[2] == 2 for job in relay._retrier._heap)
+
+        assert wait_for(retry_is_waiting)
+        workers = {thread for thread in threading.enumerate()
+                   if thread not in existing and thread.name.startswith(settings.NAME)}
+        started = time.monotonic()
+        ctx.unload[0]()
+        assert time.monotonic() - started < 0.2
+        assert relay.status()["waiting"] == 0
+        assert wait_for(lambda: not any(thread.is_alive() for thread in workers), seconds=1)
+        assert wait_for(lambda: free(plugin.port))
+        assert not answers(plugin.port) and len(server.received) == 2
+        ctx.unload[0]()  # asked twice, as an unload followed by a newer copy's start does
+    finally:
+        ctx.unload[0]()
+        server.close()
+
+
+def test_process_exit_does_not_wait_for_sends_or_retries(monkeypatch):
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
+    monkeypatch.setenv("no_proxy", "*")
+    silent = RawServer()
+    try:
+        child = """
+import sys
+import types
+from pathlib import Path
+
+package = types.ModuleType('talaria_notify')
+package.__path__ = [str(Path.cwd())]
+sys.modules[package.__name__] = package
+sys.path.insert(0, 'tests')
+from talaria_notify import delivery, relay, store
+from helpers import Device
+
+delivery.TIMEOUT_SECONDS = 10
+delivery.RETRY_DELAYS = (0,)
+relay.FIRST_ATTEMPT_WAIT_SECONDS = 0.5
+running = relay.Relay()
+target = Device().target(f'http://127.0.0.1:{sys.argv[1]}/push')
+for i in range(16):
+    store.put('default', f'device-{i:04d}', target)
+running._retrier.add('default', 'device-0000', target, b'{}')
+running.deliver('default', b'{}')
+print('main finished', flush=True)
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", child, str(silent.port)],
+                                cwd=ROOT, capture_output=True, text=True, check=True, timeout=2)
+        assert result.stdout.strip() == "main finished"
+        assert len(silent.connections) == 9  # eight first attempts and one retry were underway
+    finally:
+        silent.close()
 
 
 @pytest.mark.parametrize("context", [ContextBeforeUnloadHooks, ContextThatRefuses])

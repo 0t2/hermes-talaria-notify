@@ -135,12 +135,20 @@ def test_a_damaged_file_is_not_read_as_empty_and_is_kept_aside_when_written(data
     assert "devices.json.corrupt" in caplog.text and "not json" not in caplog.text
 
 
-def test_a_file_that_is_not_an_object_is_kept_aside_too(data_dir):
+def test_a_file_that_is_not_an_object_is_only_moved_when_a_device_registers(data_dir):
     data_dir.mkdir(parents=True, exist_ok=True)
-    (data_dir / "devices.json").write_text('["a", "list"]')
-    assert store.remove("default", "phone-0001") == 0
+    path = data_dir / "devices.json"
+    path.write_text('["a", "list"]')
+    endpoint = "https://ntfy.sh/upA"
+    for change in (lambda: store.remove("default", "phone-0001"),
+                   lambda: store.note("default", "phone-0001", endpoint, ok=True)):
+        with pytest.raises(store.Damaged):
+            change()
+        assert path.read_text() == '["a", "list"]'
+        assert not (data_dir / "devices.json.corrupt").exists()
+    store.put("default", "phone-0001", store.check_target(Device().target(endpoint), allow_http=False))
     assert (data_dir / "devices.json.corrupt").read_text() == '["a", "list"]'
-    assert not (data_dir / "devices.json").exists()
+    assert store.devices("default")["phone-0001"]["endpoint"] == endpoint
 
 
 def test_a_file_that_cannot_be_opened_is_not_written_over(data_dir):
