@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
+
+## [0.1.0] - 2026-12-10
 
 - The 10-second push deadline covers name resolution, connection setup and the HTTP exchange. A silent address leaves time to try the others.
 - Pushes that find all name lookup slots busy can now be retried within the existing queue limits. This outcome leaves the device's failure count unchanged.
@@ -37,3 +39,6 @@
 - `allow_http_endpoints` is checked at every send: turned off, it also stops what registered while it was on.
 - `doctor` and the status route ask the relay directly, whatever proxy the environment names. With `http_proxy` set they used to report that no relay was listening.
 - Tests run on every pull request (`.github/workflows/test.yml`), and a skipped test fails the run.
+
+[Unreleased]: https://github.com/0t2/hermes-talaria-notify/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/0t2/hermes-talaria-notify/releases/tag/v0.1.0

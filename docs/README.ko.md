@@ -257,7 +257,7 @@ python -m pytest --no-skips    # pytest, cryptography, fastapi, httpx가 필요�
 
 ## 현재 상태
 
-첫 버전이며 아직 릴리스되지 않았습니다. Android 휴대폰 한 대에서 `ntfy.sh`를 거쳐서, 그리고 Tailscale 뒤에 직접 호스팅한 ntfy([위 예시](#예시-tailscale-serve-뒤의-docker-ntfy))를 거쳐서 사용했고, 로컬 푸시 서버를 상대로도 사용했습니다.
+버전 0.1.0, 첫 릴리스입니다. Android 휴대폰 한 대에서 `ntfy.sh`를 거쳐서, 그리고 Tailscale 뒤에 직접 호스팅한 ntfy([위 예시](#예시-tailscale-serve-뒤의-docker-ntfy))를 거쳐서 사용했고, 로컬 푸시 서버를 상대로도 사용했습니다.
 
 ## 감사의 말
 
