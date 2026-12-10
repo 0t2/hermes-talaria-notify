@@ -262,7 +262,7 @@ Voir [AGENTS.md](../AGENTS.md) pour ce qui doit rester vrai quand on modifie le 
 
 ## État du projet
 
-Première version, pas encore publiée. Elle a été utilisée sur un seul téléphone Android, via `ntfy.sh` et via un ntfy auto-hébergé derrière Tailscale ([l’exemple ci-dessus](#exemple--ntfy-dans-docker-derrière-tailscale-serve)), ainsi qu’avec un serveur de push local.
+Version 0.1.0, la première publiée. Elle a été utilisée sur un seul téléphone Android, via `ntfy.sh` et via un ntfy auto-hébergé derrière Tailscale ([l’exemple ci-dessus](#exemple--ntfy-dans-docker-derrière-tailscale-serve)), ainsi qu’avec un serveur de push local.
 
 ## Remerciements
 

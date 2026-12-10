@@ -263,7 +263,7 @@ In [AGENTS.md](../AGENTS.md) steht, was bei Änderungen am Code erhalten bleiben
 
 ## Status
 
-Erste Version, noch nicht veröffentlicht. Sie wurde auf einem einzigen Android-Telefon verwendet, über `ntfy.sh` und über ein selbst gehostetes ntfy hinter Tailscale ([das Beispiel weiter oben](#beispiel-ntfy-in-docker-hinter-tailscale-serve)), sowie gegen einen lokalen Push-Server.
+Version 0.1.0, die erste Veröffentlichung. Sie wurde auf einem einzigen Android-Telefon verwendet, über `ntfy.sh` und über ein selbst gehostetes ntfy hinter Tailscale ([das Beispiel weiter oben](#beispiel-ntfy-in-docker-hinter-tailscale-serve)), sowie gegen einen lokalen Push-Server.
 
 ## Danksagung
 

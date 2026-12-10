@@ -259,7 +259,7 @@ Consulta [AGENTS.md](../AGENTS.md) para saber qué debe seguir cumpliéndose al 
 
 ## Estado
 
-Primera versión, aún sin publicar. Se ha usado en un teléfono Android, a través de `ntfy.sh` y de un ntfy autoalojado detrás de Tailscale ([el ejemplo de más arriba](#ejemplo-ntfy-en-docker-detrás-de-tailscale-serve)), y con un servidor de push local.
+Versión 0.1.0, la primera publicada. Se ha usado en un teléfono Android, a través de `ntfy.sh` y de un ntfy autoalojado detrás de Tailscale ([el ejemplo de más arriba](#ejemplo-ntfy-en-docker-detrás-de-tailscale-serve)), y con un servidor de push local.
 
 ## Agradecimientos
 

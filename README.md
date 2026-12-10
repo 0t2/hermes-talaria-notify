@@ -257,7 +257,7 @@ See [AGENTS.md](AGENTS.md) for what must stay true when changing the code.
 
 ## Status
 
-First version, not released yet. It has been used on one Android phone, through `ntfy.sh` and through a self-hosted ntfy behind Tailscale ([the example above](#example-ntfy-in-docker-behind-tailscale-serve)), and against a local push server.
+Version 0.1.0, the first release. It has been used on one Android phone, through `ntfy.sh` and through a self-hosted ntfy behind Tailscale ([the example above](#example-ntfy-in-docker-behind-tailscale-serve)), and against a local push server.
 
 ## Acknowledgements
 

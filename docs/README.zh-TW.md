@@ -255,7 +255,7 @@ python -m pytest --no-skips    # 需要 pytest、cryptography、fastapi 和 http
 
 ## 專案狀態
 
-第一版，尚未發布。目前在一支 Android 手機上用過，走過 `ntfy.sh`，也走過放在 Tailscale 後面的自架 ntfy（[上面的範例](#範例docker-裡的-ntfy-搭配-tailscale-serve)），另外也對本機的推播伺服器用過。
+版本 0.1.0，第一個發布的版本。目前在一支 Android 手機上用過，走過 `ntfy.sh`，也走過放在 Tailscale 後面的自架 ntfy（[上面的範例](#範例docker-裡的-ntfy-搭配-tailscale-serve)），另外也對本機的推播伺服器用過。
 
 ## 致謝
 
