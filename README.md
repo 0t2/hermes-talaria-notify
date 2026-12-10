@@ -260,7 +260,7 @@ First version, not released yet. It has been used on one Android phone, through 
 
 ## Acknowledgements
 
-Talaria is inspired by [hermes-conduit](https://github.com/kaishi00/hermes-conduit), the iOS client by kaishi00, and built from scratch against the native Hermes API. It is named after the winged sandals of Hermes. [Hermes Agent](https://github.com/NousResearch/hermes-agent) is by Nous Research. The pushes travel by [UnifiedPush](https://unifiedpush.org) and [ntfy](https://ntfy.sh).
+Talaria is inspired by [hermes-conduit](https://github.com/kaishi00/hermes-conduit), the iOS client by kaishi00. It is a separate project, built from scratch against the native Hermes API: it shares no code with hermes-conduit and is not compatible with the Conduit plugin or its protocol. It is named after the winged sandals of Hermes. [Hermes Agent](https://github.com/NousResearch/hermes-agent) is by Nous Research. The pushes travel by [UnifiedPush](https://unifiedpush.org) and [ntfy](https://ntfy.sh).
 
 ## License
 
