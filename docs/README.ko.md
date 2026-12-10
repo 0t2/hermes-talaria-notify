@@ -261,7 +261,7 @@ python -m pytest --no-skips    # pytest, cryptography, fastapi, httpx가 필요�
 
 ## 감사의 말
 
-Talaria는 kaishi00이 만든 iOS 클라이언트 [hermes-conduit](https://github.com/kaishi00/hermes-conduit)에서 영감을 받아, Hermes 네이티브 API를 기준으로 처음부터 만든 앱입니다. 이름은 Hermes의 날개 달린 샌들에서 따왔습니다. [Hermes Agent](https://github.com/NousResearch/hermes-agent)는 Nous Research가 만들었습니다. 푸시는 [UnifiedPush](https://unifiedpush.org)와 [ntfy](https://ntfy.sh)를 통해 전달됩니다.
+Talaria는 kaishi00이 만든 iOS 클라이언트 [hermes-conduit](https://github.com/kaishi00/hermes-conduit)에서 영감을 받았습니다. 다만 별개의 프로젝트로, Hermes 네이티브 API를 바탕으로 처음부터 새로 만들었습니다. hermes-conduit과 코드를 공유하지 않으며, Conduit의 플러그인이나 프로토콜과도 호환되지 않습니다. 이름은 Hermes의 날개 달린 샌들에서 따왔습니다. [Hermes Agent](https://github.com/NousResearch/hermes-agent)는 Nous Research가 만들었습니다. 푸시는 [UnifiedPush](https://unifiedpush.org)와 [ntfy](https://ntfy.sh)를 통해 전달됩니다.
 
 ## 라이선스
 

@@ -259,7 +259,7 @@ python -m pytest --no-skips    # 需要 pytest、cryptography、fastapi 和 http
 
 ## 致謝
 
-Talaria 參考 kaishi00 的 iOS 客戶端 [hermes-conduit](https://github.com/kaishi00/hermes-conduit) 設計，並對照 Hermes 原生 API 從零實作。名稱取自 Hermes 的飛翼涼鞋。[Hermes Agent](https://github.com/NousResearch/hermes-agent) 由 Nous Research 開發。推播經由 [UnifiedPush](https://unifiedpush.org) 和 [ntfy](https://ntfy.sh) 傳送。
+Talaria 的靈感來自 kaishi00 的 iOS 客戶端 [hermes-conduit](https://github.com/kaishi00/hermes-conduit)。它是獨立的專案，對照 Hermes 原生 API 從零實作：沒有共用 hermes-conduit 的程式碼，也不相容 Conduit 的外掛和通訊協定。名稱取自 Hermes 的飛翼涼鞋。[Hermes Agent](https://github.com/NousResearch/hermes-agent) 由 Nous Research 開發。推播經由 [UnifiedPush](https://unifiedpush.org) 和 [ntfy](https://ntfy.sh) 傳送。
 
 ## 授權
 
