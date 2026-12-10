@@ -127,6 +127,27 @@ def test_status_says_when_the_registrations_cannot_be_opened(client, data_dir):
     assert body["registrations"] == "unreadable" and body["devices"] == []
 
 
+def test_removing_a_device_leaves_a_damaged_file_where_it_is(client, data_dir, capsys):
+    path = data_dir / "devices.json"
+    device = Device()
+    for agent in ("default", "alice"):
+        assert client.put(f"{BASE}/{agent}/devices/phone-0001", json=device.target("https://ntfy.sh/upA")).status_code == 200
+    intact = path.read_bytes()
+    damaged = intact + b"}"
+    path.write_bytes(damaged)
+
+    answer = client.delete(f"{BASE}/default/devices/phone-0001")
+    assert answer.status_code == 500 and answer.json() == {"detail": "devices.json is damaged"}
+    assert path.read_bytes() == damaged and not (data_dir / "devices.json.corrupt").exists()
+    assert client.get(f"{BASE}/alice/status").json()["registrations"] == "damaged"
+    assert client.module.cli.doctor(True) == 1
+    assert "the registrations cannot be read (devices.json is damaged)" in capsys.readouterr().out
+
+    path.write_bytes(intact)
+    assert client.delete(f"{BASE}/default/devices/phone-0001").json() == {"devices": 0}
+    assert [device["id"] for device in client.get(f"{BASE}/alice/status").json()["devices"]] == ["phone-0001"]
+
+
 def test_a_relay_token_that_cannot_be_opened_is_an_error_and_is_kept(client, data_dir):
     token = client.module.store.relay_token()
     if os.geteuid() == 0:

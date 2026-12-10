@@ -166,9 +166,9 @@ def _read(path: Path) -> dict:
     return data
 
 
-def _read_to_change(path: Path) -> dict:
-    """As `_read`, for a writer: a file that is there and cannot be read is not written over.
-    A damaged one is kept beside it as `devices.json.corrupt`; one that cannot be opened raises."""
+def _read_to_register(path: Path) -> dict:
+    """A registration can start a new file, keeping a damaged one as `devices.json.corrupt`.
+    A file that cannot be opened still raises."""
     try:
         return _read(path)
     except Damaged:
@@ -200,11 +200,11 @@ def _write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _change(change) -> dict:
+def _change(change, *, registering: bool = False) -> dict:
     """Read the file under an exclusive lock, apply `change`, write it back when it returns True."""
     path = folder() / FILENAME
     with _locked():
-        data = _read_to_change(path)
+        data = _read_to_register(path) if registering else _read(path)
         if change(data):
             _write(path, json.dumps(data))
         return data
@@ -270,7 +270,7 @@ def put(agent: str, device_id: str, target: dict) -> int:
             raise TargetError(f"{MAX_DEVICES} devices are registered already")
         mine[device_id] = dict(target, registered_at=int(time.time()))
         return True
-    return len(_change(change)[agent])
+    return len(_change(change, registering=True)[agent])
 
 
 def remove(agent: str, device_id: str, *, endpoint: str | None = None) -> int:

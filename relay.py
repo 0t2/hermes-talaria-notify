@@ -22,11 +22,12 @@ import hmac
 import json
 import logging
 import os
+import selectors
 import socket
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import delivery, settings, store
@@ -71,12 +72,14 @@ class Relay:
         self.failed = 0
         self._lock = threading.Lock()
         self._retrier = delivery.Retrier(self._note)
+        self._sender = delivery.Sender()
         # One pool for every notification; its threads start with the first send.
-        self._pool = ThreadPoolExecutor(max_workers=SEND_WORKERS, thread_name_prefix=f"{settings.NAME}-send")
+        self._pool = delivery.Workers(SEND_WORKERS, f"{settings.NAME}-send")
         self._room = threading.BoundedSemaphore(MAX_SENDS)
         self._server: ThreadingHTTPServer | None = None
-        self._stopping = False
-        self._gate = threading.Lock()  # `stop` and the listener agree on `_server` under it
+        self._stopping = threading.Event()
+        self._wakeup: socket.socket | None = None
+        self._gate = threading.Lock()  # `stop` and the listener agree on the wake socket under it
 
     # -- outcomes ---------------------------------------------------------------------------
 
@@ -127,12 +130,18 @@ class Relay:
 
         def first(device_id: str, target: dict) -> str:
             try:
-                result = delivery.send(target, body)
+                result = self._sender.send(target, body)
+                if result is None:
+                    return "failed"
                 retrying = (not result.ok and result.retry and not store.failing(target)
                             and self._retrier.add(agent, device_id, target, body))
                 self._note(agent, device_id, target, result, final=not retrying)
                 return "sent" if result.ok else "retrying" if retrying else "failed"
             finally:
+                self._room.release()
+
+        def cancelled(attempt) -> None:
+            if attempt.cancelled():
                 self._room.release()
 
         attempts = []
@@ -145,14 +154,16 @@ class Relay:
                 outcomes.append("failed")
                 continue
             try:
-                attempts.append(self._pool.submit(first, device_id, target))
+                attempt = self._pool.submit(first, device_id, target)
+                attempt.add_done_callback(cancelled)
+                attempts.append(attempt)
             except RuntimeError:  # this copy was told to stop
                 self._room.release()
                 outcomes.append("failed")
         # An attempt that is still running when the wait ends goes on and is noted when it ends;
         # the answer counts it as failed, and keeps what the others achieved.
         done, late = wait(attempts, timeout=FIRST_ATTEMPT_WAIT_SECONDS)
-        outcomes += ["failed" if attempt.exception() else attempt.result() for attempt in done]
+        outcomes += ["failed" if attempt.cancelled() or attempt.exception() else attempt.result() for attempt in done]
         outcomes += ["failed"] * len(late)
         status = "sent" if "sent" in outcomes else "retrying" if "retrying" in outcomes else "failed"
         return {"status": status, "devices": len(targets), "sent": outcomes.count("sent")}
@@ -188,11 +199,13 @@ class Relay:
         """Asked by Hermes when it unloads the plugin, and by a newer copy of the plugin in this
         process (an update without a restart). Safe to ask twice."""
         with self._gate:
-            self._stopping = True
-            server = self._server
-        self._pool.shutdown(wait=False)  # what was handed to it is still sent
-        if server is not None:
-            server.shutdown()
+            if not self._stopping.is_set():
+                self._stopping.set()
+                if self._wakeup is not None:
+                    self._wakeup.send(b"\0")
+        self._sender.stop()
+        self._retrier.stop()
+        self._pool.stop()
 
     def serve(self) -> None:
         relay = self
@@ -339,28 +352,39 @@ class Relay:
                 pass
 
         waited, warned = 0, False
-        while not self._stopping:
+        while not self._stopping.is_set():
             try:
                 server = Server(("127.0.0.1", settings.port()), Handler)
             except OSError:
                 # Another process (or the copy being replaced) holds the port. Look again soon at
                 # first, for the hand-over; then at the pace of an owner that may exit some day.
-                time.sleep(0.25 if waited < HANDOVER_TRIES else RETRY_BIND_SECONDS)
+                if self._stopping.wait(0.25 if waited < HANDOVER_TRIES else RETRY_BIND_SECONDS):
+                    break
                 waited += 1
                 # Past the hand-over, and then about once a minute until it has been said once.
-                if not warned and waited >= HANDOVER_TRIES and (waited - HANDOVER_TRIES) % 12 == 0 and not self._stopping:
+                if not warned and waited >= HANDOVER_TRIES and (waited - HANDOVER_TRIES) % 12 == 0:
                     warned = _a_stranger_holds_the_port()
                 continue
-            with self._gate:
-                if self._stopping:  # asked to stop while it was taking the port
-                    server.server_close()
-                    break
-                self._server = server
-            log.info("relay listening on 127.0.0.1:%s (pid %s)", server.server_address[1], os.getpid())
             try:
-                server.serve_forever()
+                reader, writer = socket.socketpair()
+                with reader, writer, selectors.DefaultSelector() as ready:
+                    ready.register(reader, selectors.EVENT_READ)
+                    ready.register(server, selectors.EVENT_READ)
+                    server.timeout = 0  # readiness is handled by the selector, including on stop
+                    with self._gate:
+                        if self._stopping.is_set():
+                            break
+                        self._server, self._wakeup = server, writer
+                    try:
+                        log.info("relay listening on 127.0.0.1:%s (pid %s)", server.server_address[1], os.getpid())
+                        while not self._stopping.is_set():
+                            ready.select()
+                            if not self._stopping.is_set():
+                                server.handle_request()
+                    finally:
+                        with self._gate:
+                            self._server = self._wakeup = None
             finally:
-                self._server = None
                 server.server_close()
             waited, warned = 0, False
 

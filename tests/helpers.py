@@ -48,9 +48,9 @@ class Device:
 
 class PushServer:
     """Answers each path with the next status queued for it (201 when none is queued), after
-    the seconds set for that path in `delays`."""
+    the seconds set for that path in `delays`. Serve HTTPS when given a TLS context."""
 
-    def __init__(self):
+    def __init__(self, context=None):
         self.received: list[tuple[str, dict, bytes]] = []
         self.answers: dict[str, list[int]] = {}
         self.delays: dict[str, float] = {}
@@ -65,7 +65,7 @@ class PushServer:
                 code = queued.pop(0) if queued else 201
                 self.send_response(code)
                 if code in (301, 302, 307):
-                    self.send_header("Location", f"http://127.0.0.1:{outer.port}/elsewhere")
+                    self.send_header("Location", outer.url("/elsewhere"))
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -74,11 +74,14 @@ class PushServer:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
+        self.scheme = "https" if context is not None else "http"
+        if context is not None:
+            self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def url(self, path: str) -> str:
-        return f"http://127.0.0.1:{self.port}{path}"
+        return f"{self.scheme}://127.0.0.1:{self.port}{path}"
 
     def paths(self) -> list[str]:
         return [path for path, _, _ in self.received]

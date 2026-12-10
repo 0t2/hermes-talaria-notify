@@ -106,7 +106,10 @@ def put_device(agent: str, device_id: str, target: dict = Body(...)):
 def delete_device(agent: str, device_id: str):
     """Remove a device. `devices` is what remains: at 0 the app also unpairs the profile."""
     _names(agent, device_id)
-    return {"devices": store.remove(agent, device_id)}
+    try:
+        return {"devices": store.remove(agent, device_id)}
+    except store.Unreadable as error:
+        raise HTTPException(500, str(error)) from None
 
 
 @router.post("/agents/{agent}/devices/{device_id}/test")

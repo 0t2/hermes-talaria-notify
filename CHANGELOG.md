@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The 10-second push deadline covers name resolution, connection setup and the HTTP exchange. A silent address leaves time to try the others.
+- Pushes that find all name lookup slots busy can now be retried within the existing queue limits. This outcome leaves the device's failure count unchanged.
+- Unloading the plugin stops its listener, drops queued first attempts and retries, and interrupts active sends. Pending pushes no longer delay Hermes process exit.
+- Pushes blocked by `allow_http_endpoints` or an encryption error no longer count toward resting or forgetting a device. The latest push outcome still shows the reason.
+- Deleting a device from a damaged registrations file returns an error and leaves the file in place. Registering a device keeps the damaged file as `devices.json.corrupt` and starts a new one.
 - First version: the loopback relay behind the Hermes Mobile plugin, several devices per profile, Web Push encryption, retries, the sign-in gated routes and `hermes talaria-notify doctor`.
 - README: the settings menu at the end of an install in a terminal, and how to use an ntfy server of your own inside a tailnet.
 - README: a TL;DR for each part, a worked example of ntfy in Docker behind `tailscale serve`, and a prompt that lets your Hermes check your setup and recommend one.
