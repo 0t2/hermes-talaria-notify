@@ -248,7 +248,20 @@ L’extension démarre un petit écouteur HTTP depuis l’intérieur de Hermes. 
 
 ## Pour les développeurs d’apps
 
-Les routes et le format des messages sont décrits dans [docs/protocol.md](protocol.md).
+Rien dans cette extension n’est lié à Talaria. Toute app qui reçoit UnifiedPush peut recevoir les mêmes notifications :
+
+1. S’inscrire auprès d’un distributeur UnifiedPush, comme ntfy. Il donne à l’app un endpoint et ses clés Web Push.
+2. Enregistrer l’appareil auprès de cette extension, par une route protégée par la connexion à Hermes.
+3. Appairer le profil avec l’extension Hermes Mobile en lui donnant l’adresse du relais fournie par la route de statut de cette extension. Garder l’`install_id` et la `preview_key` qu’elle renvoie.
+4. Déchiffrer chaque push (Web Push), puis ouvrir sa partie scellée avec la `preview_key`. Ignorer un message sans partie scellée.
+
+Les routes, les étapes et le format des messages sont décrits dans [docs/protocol.md](protocol.md).
+
+Avant de bâtir dessus :
+
+- **Pas de push navigateur.** Les push ne portent pas d’en-tête VAPID, que les services de push des navigateurs attendent : une page web ne peut donc pas les recevoir par le push du navigateur lui-même.
+- **Seul ntfy a été essayé** comme distributeur. Il existe des distributeurs UnifiedPush pour Android et Linux ; il n’y en a aucun pour iOS.
+- **Un relais par profil.** Un profil appairé via cette extension n’est plus appairé avec l’app officielle Hermes Mobile, et inversement.
 
 ## Développement
 

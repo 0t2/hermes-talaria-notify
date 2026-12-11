@@ -245,7 +245,20 @@ El complemento inicia un pequeño listener HTTP desde dentro de Hermes. La docum
 
 ## Para desarrolladores de apps
 
-Las rutas y el formato de los mensajes están en [docs/protocol.md](protocol.md).
+Nada en este complemento está atado a Talaria. Cualquier app que reciba UnifiedPush puede recibir las mismas notificaciones:
+
+1. Registrarse con un distribuidor de UnifiedPush, como ntfy. Este le da a la app un endpoint y sus claves de Web Push.
+2. Registrar el dispositivo en este complemento, mediante una ruta protegida por el inicio de sesión de Hermes.
+3. Vincular el perfil con el complemento Hermes Mobile, dándole la dirección del relay que da la ruta de estado de este complemento. Guardar el `install_id` y el `preview_key` que devuelve.
+4. Descifrar cada push (Web Push) y luego abrir su parte sellada con el `preview_key`. Descartar los mensajes sin parte sellada.
+
+Las rutas, los pasos y el formato de los mensajes están en [docs/protocol.md](protocol.md).
+
+Antes de construir sobre esto:
+
+- **Sin push del navegador.** Los push no llevan cabecera VAPID, que los servicios de push de los navegadores esperan, así que una página web no puede recibirlos por el push del propio navegador.
+- **Solo se ha probado ntfy** como distribuidor. Hay distribuidores de UnifiedPush para Android y Linux; para iOS no hay ninguno.
+- **Un relay por perfil.** Un perfil vinculado a través de este complemento deja de estar vinculado con la app oficial Hermes Mobile, y al revés.
 
 ## Desarrollo
 

@@ -241,7 +241,20 @@ curl https://<machine>.<tailnet>.ts.net:8447/v1/health    # {"healthy":true,...}
 
 ## 面向应用开发者
 
-路由和消息格式写在 [docs/protocol.md](protocol.md) 中。
+这个插件没有绑定 Talaria。任何能接收 UnifiedPush 的 app 都能收到同样的通知：
+
+1. 向 UnifiedPush distributor（例如 ntfy）注册，拿到 endpoint 和它的 Web Push 密钥。
+2. 通过 Hermes 登录后的路由，把设备登记到这个插件。
+3. 用这个插件 status 路由给出的 relay 地址，把 profile 和 Hermes Mobile 插件配对。保存它返回的 `install_id` 和 `preview_key`。
+4. 每条推送先解开 Web Push，再用 `preview_key` 打开封装的部分。没有封装部分的消息直接丢弃。
+
+路由、步骤和消息格式写在 [docs/protocol.md](protocol.md) 中。
+
+动手之前要知道：
+
+- **不支持浏览器推送。** 推送不带 VAPID 头，而浏览器的推送服务需要它，所以网页无法通过浏览器自身的推送收到通知。
+- **只试过 ntfy** 这一个 distributor。UnifiedPush 的 distributor 有 Android 和 Linux 版，iOS 没有。
+- **一个 profile 只有一个 relay。** 通过这个插件配对的 profile 就不再与官方 Hermes Mobile app 配对，反之亦然。
 
 ## 开发
 

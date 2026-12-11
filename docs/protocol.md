@@ -85,7 +85,7 @@ Sends one test message to that device. Answers `{"sent": true, "reason": "HTTP 2
 
 One delivery attempt has 10 seconds for name resolution, connection setup, sending and the push server's reply. Queued pushes are dropped when Hermes stops or unloads the plugin, and attempts in flight can be interrupted. Talaria's own check brings the report later.
 
-A Web Push message (`aes128gcm`, RFC 8291) for the device's keys. Decrypted, it is a JSON object in one of the forms below.
+A Web Push message (`aes128gcm`, RFC 8291) for the device's keys, sent without VAPID: a push service that requires an `Authorization` header, as the push services of browsers do, refuses it. Decrypted, it is a JSON object in one of the forms below.
 
 **As the Hermes Mobile plugin sent it.** `kind` (`reply`, `delivery`, `approval`, `clarify`, `input`, `sudo`, `secret`, `turn_error`, `credits`, `system`), `hermes.session_id`, and `hermes.sealed.data`: base64, the first 12 bytes a nonce, the rest AES-256-GCM under the `preview_key`, with `hermes-preview-v1:` followed by the profile's `install_id` as associated data. The opened preview has `title`, `subtitle`, `body` and `hermes` (`profile`, `source`, `session_id`, `kind`).
 

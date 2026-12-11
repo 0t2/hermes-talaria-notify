@@ -241,7 +241,20 @@ curl https://<machine>.<tailnet>.ts.net:8447/v1/health    # {"healthy":true,...}
 
 ## 給 App 開發者
 
-路由和訊息格式寫在 [docs/protocol.md](protocol.md)。
+這個外掛沒有綁定 Talaria。任何能收 UnifiedPush 的 app 都能收到同樣的通知：
+
+1. 向 UnifiedPush distributor（例如 ntfy）註冊，拿到 endpoint 和它的 Web Push 金鑰。
+2. 透過 Hermes 登入後的路由，把裝置登記到這個外掛。
+3. 用這個外掛 status 路由給的 relay 位址，把 profile 和 Hermes Mobile 外掛配對。留下它回傳的 `install_id` 和 `preview_key`。
+4. 每則推播先解開 Web Push，再用 `preview_key` 打開封住的部分。沒有封住部分的訊息就丟掉。
+
+路由、步驟和訊息格式寫在 [docs/protocol.md](protocol.md)。
+
+開始做之前要知道：
+
+- **不支援瀏覽器推播。** 推播不帶 VAPID 標頭，而瀏覽器的推播服務需要它，所以網頁無法透過瀏覽器本身的推播收到通知。
+- **只試過 ntfy** 這個 distributor。UnifiedPush 的 distributor 有 Android 和 Linux 版，iOS 沒有。
+- **一個 profile 只有一個 relay。** 透過這個外掛配對的 profile 就不再和官方 Hermes Mobile app 配對，反過來也一樣。
 
 ## 開發
 

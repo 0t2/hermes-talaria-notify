@@ -249,7 +249,20 @@ Das Plugin startet aus Hermes heraus einen kleinen HTTP-Listener. Die Plugin-Dok
 
 ## Für App-Entwickler
 
-Die Routen und das Nachrichtenformat stehen in [docs/protocol.md](protocol.md).
+Nichts an diesem Plugin ist an Talaria gebunden. Jede App, die UnifiedPush empfängt, kann dieselben Benachrichtigungen bekommen:
+
+1. Sich bei einem UnifiedPush-Distributor wie ntfy registrieren. Er gibt der App einen Endpoint und dessen Web-Push-Schlüssel.
+2. Das Gerät bei diesem Plugin registrieren, über eine Route hinter der Hermes-Anmeldung.
+3. Das Profil mit dem Plugin Hermes Mobile koppeln und ihm dabei die Relay-Adresse aus der Status-Route dieses Plugins geben. Die zurückgegebenen `install_id` und `preview_key` aufbewahren.
+4. Jeden Push entschlüsseln (Web Push) und dann seinen versiegelten Teil mit dem `preview_key` öffnen. Eine Nachricht ohne versiegelten Teil verwerfen.
+
+Die Routen, die Schritte und das Nachrichtenformat stehen in [docs/protocol.md](protocol.md).
+
+Bevor Sie darauf aufbauen:
+
+- **Kein Browser-Push.** Die Pushes tragen keinen VAPID-Header, den die Push-Dienste der Browser erwarten. Eine Webseite kann sie daher nicht über den Push des Browsers selbst empfangen.
+- **Nur ntfy wurde ausprobiert** als Distributor. UnifiedPush-Distributoren gibt es für Android und Linux, für iOS keinen.
+- **Ein Relay pro Profil.** Ein über dieses Plugin gekoppeltes Profil ist nicht mehr mit der offiziellen App Hermes Mobile gekoppelt, und umgekehrt.
 
 ## Entwicklung
 

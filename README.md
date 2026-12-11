@@ -243,7 +243,20 @@ The plugin starts a small HTTP listener from inside Hermes. Hermes' plugin docum
 
 ## For app developers
 
-The routes and the message format are in [docs/protocol.md](docs/protocol.md).
+Nothing in this plugin is tied to Talaria. Any app that receives UnifiedPush can get the same notifications:
+
+1. Register with a UnifiedPush distributor, such as ntfy. It gives the app an endpoint and its Web Push keys.
+2. Register the device with this plugin, through a route behind the Hermes sign-in.
+3. Pair the profile with the Hermes Mobile plugin, giving it the relay address from this plugin's status route. Keep the `install_id` and `preview_key` it returns.
+4. Decrypt each push (Web Push), then open its sealed part with the `preview_key`. Drop a message that has no sealed part.
+
+The routes, the steps and the message format are in [docs/protocol.md](docs/protocol.md).
+
+Before building on it:
+
+- **No browser push.** Pushes carry no VAPID header, which the push services of browsers expect, so a web page cannot receive them through the browser's own push.
+- **Only ntfy has been tried** as a distributor. UnifiedPush distributors exist for Android and Linux; iOS has none.
+- **One relay per profile.** A profile paired through this plugin is no longer paired with the official Hermes Mobile app, and the other way round.
 
 ## Development
 
