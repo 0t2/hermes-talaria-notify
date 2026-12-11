@@ -243,7 +243,20 @@ Tailscale에 연결된 휴대폰에서:
 
 ## 앱 개발자용
 
-경로와 메시지 형식은 [docs/protocol.md](protocol.md)에 있습니다.
+이 플러그인은 Talaria 전용이 아닙니다. UnifiedPush를 받을 수 있는 앱이라면 같은 알림을 받을 수 있습니다.
+
+1. ntfy 같은 UnifiedPush 디스트리뷰터에 등록해 엔드포인트와 Web Push 키를 받습니다.
+2. Hermes 로그인 뒤에 있는 경로로 기기를 이 플러그인에 등록합니다.
+3. 이 플러그인의 status 경로가 알려 주는 릴레이 주소로 프로필을 Hermes Mobile 플러그인과 페어링합니다. 돌려받은 `install_id`와 `preview_key`를 보관합니다.
+4. 푸시를 받으면 Web Push를 복호화한 뒤, 봉인된 부분을 `preview_key`로 엽니다. 봉인된 부분이 없는 메시지는 버립니다.
+
+경로, 단계, 메시지 형식은 [docs/protocol.md](protocol.md)에 있습니다.
+
+만들기 전에 알아 둘 것:
+
+- **브라우저 푸시는 안 됩니다.** 푸시에 VAPID 헤더가 없는데 브라우저의 푸시 서비스는 이를 요구하므로, 웹 페이지는 브라우저 자체 푸시로 받을 수 없습니다.
+- **시험해 본 디스트리뷰터는 ntfy뿐**입니다. UnifiedPush 디스트리뷰터는 Android와 Linux용이 있고 iOS용은 없습니다.
+- **프로필마다 릴레이는 하나.** 이 플러그인으로 페어링한 프로필은 공식 Hermes Mobile 앱과의 페어링이 풀리고, 반대도 마찬가지입니다.
 
 ## 개발
 

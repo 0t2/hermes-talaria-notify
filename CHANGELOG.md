@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- README: how other apps can receive the same notifications, and what limits them (no browser push, since pushes carry no VAPID header; only ntfy tried; one relay per profile).
+
 ## [0.1.0] - 2026-12-10
 
 - The 10-second push deadline covers name resolution, connection setup and the HTTP exchange. A silent address leaves time to try the others.
