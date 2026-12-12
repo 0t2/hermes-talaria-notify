@@ -1,0 +1,17 @@
+# Offline delivery checks
+
+With the same Python packages as the full suite (`pytest`, `cryptography`, `fastapi` and `httpx`), run this from the repository root to print the counters.
+
+```sh
+python -m pytest --no-skips -s tests/test_pressure.py
+```
+
+The checks use a temporary registration directory and the relay's workers, status snapshots and retry queue. A local function supplies push server responses. The checks need no running Hermes, network access or device. CI runs them on Python 3.11 and 3.14. They also run as part of `python -m pytest --no-skips`.
+
+| Workload | Checks |
+| --- | --- |
+| 256 notifications to 16 devices at a fixed time | All 4,096 deliveries succeed. The relay retains 16 results and writes the registration file 16 times after setup. |
+| 2,112 registrations followed by manual removals, then 64 automatic removals | With no status polling, at most 1,056 results accumulate in the current-registration table. The next status check leaves the original active device and the 32 most recent automatic removals in separate tables. |
+| 257 temporary failures with 64 KiB notifications | The queue accepts 256 and rejects the next one. Each queued body is a 34-byte trimmed delivery, for 8,704 bytes of bodies in all. Unloading empties the queue. |
+
+The counters measure retained records, file writes and queued plaintext bytes. The byte count excludes Python object overhead, registration metadata and transient allocations. No elapsed-time or process-memory threshold depends on the test machine.
