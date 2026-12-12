@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Queued retries stop when a device is removed or registered again. The relay checks the registration before each retry and leaves other devices' retries alone.
+- The relay checks each device before the first attempt and every retry. Queued notifications skip a device that was removed, registered again or put on hold after repeated failures. A successful test on the same registration lets a queued notification through.
 - The relay keeps the latest outcome for each current registration and up to 32 recent automatic removals across all profiles. Late results leave replacements alone. For registrations written by older dashboards, the relay can detect a changed time, endpoint, key or notification filter, but cannot distinguish identical registrations made in the same second.
 - Status checks copy the results without encoding and decoding the entire history while holding the relay lock.
 - When a device is due for its 15-minute check, simultaneous notifications now trigger just one attempt. Other devices still receive each notification.

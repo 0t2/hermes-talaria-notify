@@ -425,20 +425,18 @@ class Retrier:
         # A waiting job can outlive the registration. Read it on the worker, outside the queue
         # lock, and never redirect a notification to the device that took its place.
         try:
-            current = store.devices(agent).get(device_id)
-            same = (isinstance(current, dict) and current.get("endpoint") == target.get("endpoint")
-                    and store.registration_id(current) == store.registration_id(target))
+            eligible = store.can_send(agent, device_id, target)
         except Exception as error:
             log.warning("could not check a registration before retrying (%s)", type(error).__name__)
             result = Result(False, "could not check the registration", counts=False)
         else:
-            if same:
+            if eligible:
                 try:
                     result = self._sender.send(target, body)
                 except Exception:  # A failed send must still free the slot.
                     result = Result(False, "could not send")
             else:
-                log.info("cancelled a retry for a removed or replaced registration")
+                log.info("cancelled a retry for a removed, replaced or resting registration")
                 result = None
         with self._wake:
             if self._stopped:

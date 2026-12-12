@@ -144,7 +144,7 @@ def test_older_dashboard_replacements_ignore_late_pushes_and_removals(relay, cha
     assert all(target[field] not in output for target in (original, replacement) for field in ("endpoint", "p256dh", "auth"))
 
 
-@pytest.mark.parametrize("change", ["remove", "replace", "legacy", "unreadable"])
+@pytest.mark.parametrize("change", ["remove", "replace", "legacy", "rest", "unreadable"])
 def test_a_queued_retry_checks_its_registration_and_returns_the_slot(relay, monkeypatch, change, caplog):
     monkeypatch.setattr(delivery, "RETRY_DELAYS", (0,))
     monkeypatch.setattr(delivery, "MAX_WAITING", 1)
@@ -165,7 +165,7 @@ def test_a_queued_retry_checks_its_registration_and_returns_the_slot(relay, monk
             done.set()
 
     monkeypatch.setattr(retry, "_attempt", hold)
-    read = store.devices
+    read = store.registrations
     try:
         assert relay.deliver("default", b"{}")["status"] == "retrying"
         assert started.wait(2) and retry.waiting() == 1
@@ -175,16 +175,23 @@ def test_a_queued_retry_checks_its_registration_and_returns_the_slot(relay, monk
             store.put("default", PHONE, original)
         elif change == "legacy":
             store._change(lambda data: data["default"][PHONE].update(auth=Device().target("unused")["auth"]) or True)
+        elif change == "rest":
+            # Other outstanding notifications have now failed, starting a quiet period.
+            for _ in range(store.QUIET_AFTER_FAILURES):
+                relay._note("default", PHONE, original, delivery.Result(False, "HTTP 507"), final=True)
         else:
-            def fail(agent):
+            def fail(revision):
                 raise store.Unreadable("private-detail")
-            monkeypatch.setattr(store, "devices", fail)
+            monkeypatch.setattr(store, "registrations", fail)
         resume.set()
         assert done.wait(2) and retry.waiting() == 0 and calls == []
         if change == "unreadable":
-            monkeypatch.setattr(store, "devices", read)
+            monkeypatch.setattr(store, "registrations", read)
             assert "could not check a registration" in caplog.text and "private-detail" not in caplog.text
             assert not relay.status()["last"]["default"][PHONE]["retrying"]
+        elif change == "rest":
+            assert relay.status()["last"]["default"][PHONE]["reason"] == "HTTP 507"
+            assert store.devices("default")[PHONE]["failures"] == store.QUIET_AFTER_FAILURES
         else:
             assert relay.status()["last"] == {}
         # The same id under another profile can use the one available slot immediately.

@@ -760,6 +760,45 @@ def test_a_device_due_for_a_probe_gets_just_one_while_other_devices_get_each_pus
         relay.stop()
 
 
+@pytest.mark.parametrize("change", ["remove", "replace", "rest", "recover", "rest again"])
+def test_a_queued_first_attempt_checks_the_current_registration_and_quiet_period(change, monkeypatch):
+    now = 1800000000
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(store, "QUIET_AFTER_FAILURES", 1)
+    monkeypatch.setattr(relay_module, "SEND_WORKERS", 1)
+    monkeypatch.setattr(relay_module, "FIRST_ATTEMPT_WAIT_SECONDS", 0)
+    endpoint = "https://push.example/phone"
+    device = Device().target(endpoint)
+    store.put("default", "phone-0001", device)
+    if change in ("recover", "rest again"):
+        store.note("default", "phone-0001", endpoint, False)
+        now += store.PROBE_SECONDS
+    original = store.devices("default")["phone-0001"]
+    relay = relay_module.Relay()
+    calls, resume = [], threading.Event()
+    monkeypatch.setattr(relay._sender, "send", lambda *args: calls.append(1) or delivery.Result(True, "HTTP 201"))
+    relay._pool.submit(resume.wait, 5)
+    try:
+        assert relay.deliver("default", NOTIFY)["sent"] == 0
+        assert bool(relay._probing) == (change in ("recover", "rest again"))
+        if change == "remove":
+            store.remove("default", "phone-0001")
+        elif change == "replace":
+            # Same endpoint, keys and registration time, but a new registration.
+            store.put("default", "phone-0001", device)
+        else:
+            # A successful dashboard test clears failures without replacing the registration.
+            store.note("default", "phone-0001", endpoint, change == "recover", target=original)
+        resume.set()
+        relay._pool.submit(lambda: None).result(timeout=2)
+        assert calls == ([1] if change == "recover" else [])
+        assert not relay._probing
+        assert relay.status()["waiting"] == 0
+    finally:
+        resume.set()
+        relay.stop()
+
+
 @pytest.mark.parametrize("change", ["stop", "register", "unreadable", "send error"])
 def test_a_queued_probe_releases_its_reservation_even_if_it_cannot_finish(change, monkeypatch, caplog):
     monkeypatch.setattr(store, "QUIET_AFTER_FAILURES", 1)
@@ -778,7 +817,7 @@ def test_a_queued_probe_releases_its_reservation_even_if_it_cannot_finish(change
             raise OSError
         return delivery.Result(True, "HTTP 201")
 
-    def unreadable(agent):
+    def unreadable(revision):
         raise store.Unreadable
 
     monkeypatch.setattr(relay._sender, "send", send)
@@ -796,7 +835,7 @@ def test_a_queued_probe_releases_its_reservation_even_if_it_cannot_finish(change
                     # Even the same endpoint can now have new keys.
                     register("default", "phone-0001", Device(), endpoint)
                 elif change == "unreadable":
-                    queued.setattr(store, "devices", unreadable)
+                    queued.setattr(store, "registrations", unreadable)
                 resume.set()
                 relay._pool.submit(lambda: None).result(timeout=2)  # all earlier work is done
         assert not relay._probing

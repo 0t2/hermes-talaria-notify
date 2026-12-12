@@ -19,6 +19,7 @@ import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 MAX_DEVICES = 16  # per agent
@@ -273,11 +274,22 @@ def revision() -> tuple | None:
     return path, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
 
 
+class _Registration(NamedTuple):
+    identity: int | bytes
+    endpoint_hash: bytes
+    failed_at: int | None
+
+
+def _endpoint_hash(target: dict) -> bytes:
+    return hashlib.sha256(str(target.get("endpoint")).encode("utf-8", "surrogatepass")).digest()
+
+
 @lru_cache(maxsize=1)
-def registrations(revision: tuple | None) -> dict:
-    """Read-only index for status checks. Keep no endpoints or keys between requests."""
+def registrations(revision: tuple | None) -> dict[tuple[str, str], _Registration]:
+    """Read-only index for workers and status checks. Keep no endpoints or keys between requests."""
     data = _read(revision[0]) if revision else {}
-    return {(agent, device_id): registration_id(target)
+    return {(agent, device_id): _Registration(registration_id(target), _endpoint_hash(target),
+                                             _count(target.get("failed_at")) if failing(target) else None)
             for agent, devices in data.items() if isinstance(devices, dict)
             for device_id, target in devices.items() if isinstance(target, dict)}
 
@@ -334,9 +346,22 @@ def failing(target: dict) -> bool:
     return _count(target.get("failures")) >= QUIET_AFTER_FAILURES
 
 
+def _quiet(failed_at: int) -> bool:
+    return 0 <= time.time() - failed_at < PROBE_SECONDS
+
+
 def resting(target: dict) -> bool:
     """Whether this device is left out for now: failing, and tried less than PROBE_SECONDS ago."""
-    return failing(target) and 0 <= time.time() - _count(target.get("failed_at")) < PROBE_SECONDS
+    return failing(target) and _quiet(_count(target.get("failed_at")))
+
+
+def can_send(agent: str, device_id: str, target: dict) -> bool:
+    """Recheck a queued attempt on its worker. A test push may have cleared the failures,
+    or another notification may have started a new quiet period while this job waited."""
+    current = registrations(revision()).get((agent, device_id))
+    return (current is not None and current.identity == registration_id(target)
+            and current.endpoint_hash == _endpoint_hash(target)
+            and (current.failed_at is None or not _quiet(current.failed_at)))
 
 
 def note(agent: str, device_id: str, endpoint: str, ok: bool, *, target: dict | None = None,

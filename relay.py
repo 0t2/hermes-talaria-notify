@@ -99,7 +99,7 @@ class Relay:
         except Exception as error:
             log.warning("could not check the registrations (%s)", type(error).__name__)
             return False
-        stale = [key for key in outcomes if key[:2] not in current or current[key[:2]] != key[2]]
+        stale = [key for key in outcomes if key[:2] not in current or current[key[:2]].identity != key[2]]
         replaced = [key for key in removed if key in current]
         if stale or replaced:
             with self._lock:
@@ -173,15 +173,12 @@ class Relay:
 
         def first(device_id: str, target: dict, probe: tuple[str, str] | None) -> str:
             try:
-                if probe is not None:
-                    # A previous probe may have finished between reading the file and claiming
-                    # this device. Check only the occasional probe, never every healthy send.
-                    try:
-                        if store.devices(agent).get(device_id) != target:
-                            return "failed"
-                    except Exception as error:
-                        log.warning("could not check the registration (%s)", type(error).__name__)
+                try:
+                    if not store.can_send(agent, device_id, target):
                         return "failed"
+                except Exception as error:
+                    log.warning("could not check the registration (%s)", type(error).__name__)
+                    return "failed"
                 result = self._sender.send(target, body)
                 if result is None:
                     return "failed"
