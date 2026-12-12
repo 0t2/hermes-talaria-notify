@@ -161,6 +161,7 @@ Hermes finishes a scheduled job or a reply
 - A notification too long for one push (about 4 KB) is replaced by a short note without its text. Talaria shows nothing for that note; its own check brings the report later.
 - At most 16 devices per profile, and 64 profiles with devices.
 - `doctor` shows the latest push result for each current registration since the relay started. It also keeps the reasons for up to 32 recent automatic removals across all profiles. Registering again clears the previous result.
+- The relay checks the registration before each retry and drops the retry if the registration was removed or replaced. After an update, restart any dashboard still running the old code before registering again. With that code, the relay cannot tell identical registrations made in the same second apart.
 - If `devices.json` is ever damaged, nothing is forwarded, the log says so at every notification and `doctor` fails. The next device to register starts a new file; the plugin keeps the old one as `devices.json.corrupt` beside it instead of writing over it. The devices in it have to turn real-time notifications off and on again. A `devices.json` or `relay-token` that cannot be opened (its owner or permissions changed) is left as it is and reported the same way: put the permissions right, nothing has to be paired again. Deleting a device returns an error while the file is damaged and leaves the file in place.
 
 ## Settings

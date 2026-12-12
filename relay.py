@@ -71,7 +71,7 @@ class Relay:
     def __init__(self) -> None:
         self.started_at = int(time.time())
         # Replace whole records, never edit them. A snapshot may still reference an old record.
-        self._last: dict[tuple[str, str, int], dict] = {}
+        self._last: dict[tuple[str, str, int | bytes], dict] = {}
         self._removed: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self.sent = 0
         self.failed = 0

@@ -518,13 +518,17 @@ def test_a_retry_does_not_wait_for_one_that_gets_no_answer(server, monkeypatch):
     monkeypatch.setattr(delivery, "TIMEOUT_SECONDS", 5)
     silent, results = RawServer(), []
     retrier = delivery.Retrier(lambda agent, device_id, target, result, final: results.append((device_id, result.ok)))
-    assert retrier.add("default", "tablet-001", Device().target(silent.url("/silent")), NOTIFY)
+    register("default", "tablet-001", Device(), silent.url("/silent"))
+    register("default", "phone-0001", Device(), server.url("/upA"))
+    targets = store.devices("default")
+    assert retrier.add("default", "tablet-001", targets["tablet-001"], NOTIFY)
     assert wait_for(lambda: silent.connections)  # that retry is on its way, and will hear nothing for 5 seconds
     started = time.monotonic()
-    assert retrier.add("default", "phone-0001", Device().target(server.url("/upA")), NOTIFY)
+    assert retrier.add("default", "phone-0001", targets["phone-0001"], NOTIFY)
     assert wait_for(lambda: ("phone-0001", True) in results, seconds=2)
     assert time.monotonic() - started < 2 and retrier.waiting() == 1
     silent.close()
+    retrier.stop()
 
 
 def test_the_retries_that_wait_are_limited(monkeypatch):

@@ -282,9 +282,16 @@ def registrations(revision: tuple | None) -> dict:
             for device_id, target in devices.items() if isinstance(target, dict)}
 
 
-def registration_id(target: dict) -> int:
-    """Registrations from earlier copies have no generation number."""
-    return _count(target.get("registration"))
+def registration_id(target: dict) -> int | bytes:
+    """An older dashboard writes no generation number. Compare the fields it did write,
+    excluding delivery history, without keeping endpoints or keys in the relay's index.
+    Two identical registrations in the same second are indistinguishable on that dashboard."""
+    generation = target.get("registration")
+    if type(generation) is int:
+        return generation
+    fields = ("registered_at", "endpoint", "p256dh", "auth", "kinds")
+    identity = [target.get(field) for field in fields]
+    return hashlib.sha256(json.dumps(identity).encode()).digest()
 
 
 def put(agent: str, device_id: str, target: dict) -> int:

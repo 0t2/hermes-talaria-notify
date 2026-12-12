@@ -35,7 +35,9 @@ Only registered devices appear here. The relay also keeps the last push result f
 
 `restart_needed` is true after an update until the dashboard or gateway restarts. `build` names the copy of the plugin's code that answers: Hermes installs the repository's HEAD, so two copies of one `version` can differ, and `restart_needed` compares both. An app has no use for `build` beyond showing it.
 
-During an upgrade, a dashboard still running the older routes can write registrations without an internal registration ID. Two such registrations for the same agent, device and endpoint are indistinguishable to the relay. A late result can then affect the replacement. If `restart_needed` is true, restart the process serving those routes before registering the device again. Existing registrations remain readable.
+During an upgrade, a dashboard still running the older routes can write registrations without an internal registration ID. The updated relay compares the registration time, endpoint, push keys and notification kinds for these records. It excludes delivery history, so a push does not invalidate other attempts. If the older dashboard writes identical values for one agent and device within the same second, the relay cannot distinguish the two registrations. A late result or retry can still affect the replacement in that case. If `restart_needed` is true, restart the process serving the older routes before registering again. Existing registrations remain readable.
+
+Before sending a queued retry, the relay checks that the same registration is still in place. It drops the retry if the registration is missing, has changed or cannot be read. It never redirects the retry to a replacement device. An attempt already in flight may still finish.
 
 `registrations` is `"ok"`, `"damaged"` or `"unreadable"`: what the plugin can do with its file of registrations. In the last two `devices` is empty though devices may have registered, and nothing is forwarded. A `PUT` mends a damaged file (the devices in the old one have to register again); an unreadable one has to be put right on the Hermes host.
 

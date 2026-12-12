@@ -163,6 +163,7 @@ O Hermes conclui uma tarefa agendada ou uma resposta
 - Uma notificação longa demais para um só push (cerca de 4 KB) é substituída por uma nota curta sem o texto. O Talaria não mostra nada para essa nota; a verificação dele traz o relatório mais tarde.
 - No máximo 16 dispositivos por perfil, e 64 perfis com dispositivos.
 - O `doctor` mostra o último resultado de cada registro ativo desde o início do relay e os motivos das últimas 32 remoções automáticas entre todos os perfis. Registrar o dispositivo novamente apaga o resultado anterior.
+- O relay verifica o registro antes de cada nova tentativa e cancela a tentativa se o registro foi removido ou substituído. Após uma atualização, reinicie qualquer painel que ainda use o código antigo antes de registrar o dispositivo novamente. Com esse código, o relay não consegue distinguir dois registros idênticos feitos no mesmo segundo.
 - Se `devices.json` for danificado, nada é encaminhado, o log avisa a cada notificação e o `doctor` falha. O próximo dispositivo que se registrar começa um arquivo novo; o plugin guarda o antigo ao lado como `devices.json.corrupt` em vez de escrever por cima dele. Os dispositivos que estavam nele precisam desativar e reativar as notificações em tempo real. Um `devices.json` ou `relay-token` que não pode ser aberto (o dono ou as permissões mudaram) é deixado como está e relatado do mesmo jeito: corrija as permissões, e nada precisa ser pareado de novo. Se o arquivo estiver danificado, excluir um dispositivo retorna um erro e deixa o arquivo no lugar.
 
 ## Configurações

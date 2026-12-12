@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 
-- The relay keeps the latest outcome for each current registration and up to 32 recent automatic removals across all profiles. A late result can no longer delete or update a replacement at the same endpoint.
+- Queued retries stop when a device is removed or registered again. The relay checks the registration before each retry and leaves other devices' retries alone.
+- The relay keeps the latest outcome for each current registration and up to 32 recent automatic removals across all profiles. Late results leave replacements alone. For registrations written by older dashboards, the relay can detect a changed time, endpoint, key or notification filter, but cannot distinguish identical registrations made in the same second.
 - Status checks copy the results without encoding and decoding the entire history while holding the relay lock.
 - When a device is due for its 15-minute check, simultaneous notifications now trigger just one attempt. Other devices still receive each notification.
 - The relay trims oversized notifications once before queuing them, so retries keep only the short note.

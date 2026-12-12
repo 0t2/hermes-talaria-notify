@@ -72,6 +72,47 @@ def test_registration_churn_is_bounded_even_without_status_requests(relay, monke
     print(f"Manual removals 2112, peak results {peak}, active {len(relay._last)}, recent removals {len(relay._removed)}")
 
 
+def test_repeated_pairing_and_recovery_over_720_simulated_days(relay, monkeypatch):
+    now = 1800000000
+    clock = SimpleNamespace(time=lambda: now)
+    monkeypatch.setattr(store, "time", clock)
+    monkeypatch.setattr(relay_module, "time", clock)
+    target = Device().target("https://push.test/device")
+    ok, failure = delivery.Result(True, "HTTP 201"), delivery.Result(False, "HTTP 507")
+    answer = ok
+    monkeypatch.setattr(relay._sender, "send", lambda target, body: answer)
+    store.put("other", "phone-0001", target)
+    assert relay.deliver("other", b"{}")["sent"] == 1
+    other = relay.status()["last"]["other"]
+
+    for cycle in range(24):
+        # Reuse the same id, address and keys after each removal or recovery.
+        store.put("default", "phone-0001", target)
+        assert relay.status()["last"] == {"other": other}
+        answer = failure
+        for _ in range(5):
+            assert relay.deliver("default", b"{}")["status"] == "failed"
+        now += 30 * 86400
+        if cycle % 2:
+            answer = ok
+        relay.deliver("default", b"{}")
+        last = relay.status()["last"]
+        assert last["other"] == other
+        assert last["default"]["phone-0001"]["at"] == now
+        if cycle % 2:
+            current = store.devices("default")["phone-0001"]
+            assert "failures" not in current and current["last_ok_at"] == now
+            assert last["default"]["phone-0001"]["ok"]
+        else:
+            assert store.devices("default") == {}
+            assert last["default"]["phone-0001"]["removed"]
+        assert len(relay._last) + len(relay._removed) == 2
+    state = relay.status()
+    assert (state["sent"], state["failed"], state["waiting"]) == (13, 132, 0)
+    assert not relay._probing
+    print("Simulated days 720, same-device registrations 24, removals 12, recoveries 12, retained results 2")
+
+
 def test_full_retry_queue_keeps_only_trimmed_bodies_and_unloads_cleanly(relay, monkeypatch):
     store.put("default", "phone-0001", Device().target("https://push.test/device"))
     # No elapsed-time checks. The timer sleeps until stop wakes it.

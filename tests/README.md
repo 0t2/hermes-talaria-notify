@@ -12,6 +12,7 @@ The checks use a temporary registration directory and the relay's workers, statu
 | --- | --- |
 | 256 notifications to 16 devices at a fixed time | All 4,096 deliveries succeed. The relay retains 16 results and writes the registration file 16 times after setup. |
 | 2,112 registrations followed by manual removals, then 64 automatic removals | With no status polling, at most 1,056 results accumulate in the current-registration table. The next status check leaves the original active device and the 32 most recent automatic removals in separate tables. |
+| 720 simulated days, with the same device registered 24 times | Alternating 12 recoveries and 12 removals leave two outcomes, including the untouched registration in a second profile. The test advances a clock without waiting. |
 | 257 temporary failures with 64 KiB notifications | The queue accepts 256 and rejects the next one. Each queued body is a 34-byte trimmed delivery, for 8,704 bytes of bodies in all. Unloading empties the queue. |
 
 The counters measure retained records, file writes and queued plaintext bytes. The byte count excludes Python object overhead, registration metadata and transient allocations. No elapsed-time or process-memory threshold depends on the test machine.

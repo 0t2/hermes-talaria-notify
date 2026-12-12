@@ -1,6 +1,7 @@
 """The relay, dashboard and new registrations can all live in different processes."""
 import json
 import logging
+import threading
 
 import pytest
 
@@ -117,3 +118,79 @@ def test_devices_registered_by_an_older_copy_still_report_outcomes(relay, data_d
     register()
     relay._note("default", PHONE, old, GONE, final=True)
     assert relay.status()["last"] == {} and PHONE in store.devices("default")
+
+
+@pytest.mark.parametrize("changed", ["registered_at", "p256dh", "auth", "kinds", "endpoint"])
+def test_older_dashboard_replacements_ignore_late_pushes_and_removals(relay, changed, caplog):
+    original = Device().target("https://push.test/old", registered_at=1700000000)
+
+    def older_put(target):
+        store._change(lambda data: data.update(default={PHONE: target}) or True)
+
+    older_put(original)
+    relay._note("default", PHONE, original, OK, final=True)
+    assert relay.status()["last"]["default"][PHONE]["ok"]
+    other = Device().target("https://push.test/new", registered_at=1700000001, kinds=["delivery"])
+    replacement = dict(original, **{changed: other[changed]})
+    older_put(replacement)
+    assert relay.status()["last"] == {}
+    relay._note("default", PHONE, replacement, delivery.Result(False, "HTTP 507"), final=True)
+    for late in (OK, GONE):
+        relay._note("default", PHONE, original, late, final=True)
+    assert store.devices("default")[PHONE]["failures"] == 1
+    state = relay.status()
+    assert state["last"]["default"][PHONE]["reason"] == "HTTP 507"
+    output = json.dumps(state) + caplog.text
+    assert all(target[field] not in output for target in (original, replacement) for field in ("endpoint", "p256dh", "auth"))
+
+
+@pytest.mark.parametrize("change", ["remove", "replace", "legacy", "unreadable"])
+def test_a_queued_retry_checks_its_registration_and_returns_the_slot(relay, monkeypatch, change, caplog):
+    monkeypatch.setattr(delivery, "RETRY_DELAYS", (0,))
+    monkeypatch.setattr(delivery, "MAX_WAITING", 1)
+    original = register()
+    if change == "legacy":
+        store._change(lambda data: data["default"][PHONE].pop("registration") is not None)
+    monkeypatch.setattr(relay._sender, "send", lambda *args: delivery.Result(False, "HTTP 503", retry=True))
+    retry = relay._retrier
+    calls = []
+    monkeypatch.setattr(retry._sender, "send", lambda *args: calls.append(1) or OK)
+    started, resume, done = threading.Event(), threading.Event(), threading.Event()
+    attempt = retry._attempt
+
+    def hold(*args):
+        started.set()
+        if resume.wait(5):
+            attempt(*args)
+            done.set()
+
+    monkeypatch.setattr(retry, "_attempt", hold)
+    read = store.devices
+    try:
+        assert relay.deliver("default", b"{}")["status"] == "retrying"
+        assert started.wait(2) and retry.waiting() == 1
+        if change == "remove":
+            store.remove("default", PHONE)
+        elif change == "replace":
+            store.put("default", PHONE, original)
+        elif change == "legacy":
+            store._change(lambda data: data["default"][PHONE].update(auth=Device().target("unused")["auth"]) or True)
+        else:
+            def fail(agent):
+                raise store.Unreadable("private-detail")
+            monkeypatch.setattr(store, "devices", fail)
+        resume.set()
+        assert done.wait(2) and retry.waiting() == 0 and calls == []
+        if change == "unreadable":
+            monkeypatch.setattr(store, "devices", read)
+            assert "could not check a registration" in caplog.text and "private-detail" not in caplog.text
+            assert not relay.status()["last"]["default"][PHONE]["retrying"]
+        else:
+            assert relay.status()["last"] == {}
+        # The same id under another profile can use the one available slot immediately.
+        done.clear()
+        assert retry.add("other", PHONE, register("other"), b"{}")
+        assert done.wait(2) and calls == [1] and retry.waiting() == 0
+        assert relay.status()["last"]["other"][PHONE]["ok"]
+    finally:
+        resume.set()
