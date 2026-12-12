@@ -35,6 +35,8 @@ Only registered devices appear here. The relay also keeps the last push result f
 
 `restart_needed` is true after an update until the dashboard or gateway restarts. `build` names the copy of the plugin's code that answers: Hermes installs the repository's HEAD, so two copies of one `version` can differ, and `restart_needed` compares both. An app has no use for `build` beyond showing it.
 
+During an upgrade, a dashboard still running the older routes can write registrations without an internal registration ID. Two such registrations for the same agent, device and endpoint are indistinguishable to the relay. A late result can then affect the replacement. If `restart_needed` is true, restart the process serving those routes before registering the device again. Existing registrations remain readable.
+
 `registrations` is `"ok"`, `"damaged"` or `"unreadable"`: what the plugin can do with its file of registrations. In the last two `devices` is empty though devices may have registered, and nothing is forwarded. A `PUT` mends a damaged file (the devices in the old one have to register again); an unreadable one has to be put right on the Hermes host.
 
 The plugin keeps three fields across restarts. `last_ok_at` records the latest successful push (written at most once an hour, `null` before the first), `failures` counts consecutive failed notifications, and `failing_since` records when that run began.
