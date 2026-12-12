@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The relay keeps the latest outcome for each current registration and up to 32 recent automatic removals across all profiles. A late result can no longer delete or update a replacement at the same endpoint.
+- Status checks copy the results without encoding and decoding the entire history while holding the relay lock.
 - When a device is due for its 15-minute check, simultaneous notifications now trigger just one attempt. Other devices still receive each notification.
 - The relay trims oversized notifications once before queuing them, so retries keep only the short note.
 - README: how other apps can receive the same notifications, and what limits them (no browser push, since pushes carry no VAPID header; only ntfy tried; one relay per profile).

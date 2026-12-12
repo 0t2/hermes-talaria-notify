@@ -17,6 +17,7 @@ import secrets
 import socket
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -260,6 +261,32 @@ def agents() -> dict:
     return {agent: len(found) for agent, found in _read(folder() / FILENAME).items() if isinstance(found, dict) and found}
 
 
+def revision() -> tuple | None:
+    """Writers replace the whole file, including writers in another Hermes process."""
+    path = folder() / FILENAME
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise Unreadable(f"{path.name} cannot be opened ({type(error).__name__})") from None
+    return path, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+
+@lru_cache(maxsize=1)
+def registrations(revision: tuple | None) -> dict:
+    """Read-only index for status checks. Keep no endpoints or keys between requests."""
+    data = _read(revision[0]) if revision else {}
+    return {(agent, device_id): registration_id(target)
+            for agent, devices in data.items() if isinstance(devices, dict)
+            for device_id, target in devices.items() if isinstance(target, dict)}
+
+
+def registration_id(target: dict) -> int:
+    """Registrations from earlier copies have no generation number."""
+    return _count(target.get("registration"))
+
+
 def put(agent: str, device_id: str, target: dict) -> int:
     """Store a checked registration. Returns the agent's device count; raises TargetError when full."""
     def change(data: dict) -> bool:
@@ -268,7 +295,8 @@ def put(agent: str, device_id: str, target: dict) -> int:
         mine = data.setdefault(agent, {})
         if device_id not in mine and len(mine) >= MAX_DEVICES:
             raise TargetError(f"{MAX_DEVICES} devices are registered already")
-        mine[device_id] = dict(target, registered_at=int(time.time()))
+        # A device can register again at the same endpoint in the very same second.
+        mine[device_id] = dict(target, registered_at=int(time.time()), registration=secrets.randbits(96))
         return True
     return len(_change(change, registering=True)[agent])
 
@@ -304,12 +332,12 @@ def resting(target: dict) -> bool:
     return failing(target) and 0 <= time.time() - _count(target.get("failed_at")) < PROBE_SECONDS
 
 
-def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
+def note(agent: str, device_id: str, endpoint: str, ok: bool, *, target: dict | None = None,
+         gone: bool = False) -> bool:
     """Keep how the pushes to a registration end: `last_ok_at`, and while they fail `failures`
     (notifications in a row), `failing_since` and `failed_at`. A success is written when it ends
-    a run of failures, otherwise at most once in OK_WRITE_SECONDS. A registration that has failed
-    for FORGET_AFTER_SECONDS is removed, and True returned. One that holds another endpoint by
-    now (the device registered again) is left alone."""
+    a run of failures, otherwise at most once in OK_WRITE_SECONDS. Return True only for a removal
+    (gone or failing for FORGET_AFTER_SECONDS). A replacement registration is left alone."""
     removed = False
 
     def change(data: dict) -> bool:
@@ -317,6 +345,8 @@ def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
         mine = data.get(agent)
         entry = mine.get(device_id) if isinstance(mine, dict) else None
         if not isinstance(entry, dict) or entry.get("endpoint") != endpoint:
+            return False
+        if target is not None and registration_id(entry) != registration_id(target):
             return False
         now = int(time.time())
         if ok:
@@ -329,7 +359,7 @@ def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
         entry["failures"] = _count(entry.get("failures")) + 1
         entry["failing_since"] = _count(entry.get("failing_since")) or now
         entry["failed_at"] = now
-        if now - entry["failing_since"] >= FORGET_AFTER_SECONDS:
+        if gone or now - entry["failing_since"] >= FORGET_AFTER_SECONDS:
             del mine[device_id]
             if not mine:
                 del data[agent]

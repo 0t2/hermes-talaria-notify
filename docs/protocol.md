@@ -29,7 +29,9 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 }
 ```
 
-`last` is the latest push to that device since the relay started, or `null`.
+`last` is the latest push to the current registration since the relay started, or `null`. A new `PUT` starts fresh even if the endpoint is the same. A result that arrives late cannot remove the replacement or change its failure count. If the registrations file changes during a status request, `last` may be `null` for that response.
+
+Only registered devices appear here. The relay also keeps the last push result for up to 32 recent automatic removals across all profiles for `doctor`. A device that registers again no longer shows its old result.
 
 `restart_needed` is true after an update until the dashboard or gateway restarts. `build` names the copy of the plugin's code that answers: Hermes installs the repository's HEAD, so two copies of one `version` can differ, and `restart_needed` compares both. An app has no use for `build` beyond showing it.
 

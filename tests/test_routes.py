@@ -82,6 +82,35 @@ def test_status_reports_the_relay_and_a_version_that_needs_a_restart(client, mon
     assert client.get(f"{BASE}/default/status").json()["relay"]["listening"] is False
 
 
+def test_status_does_not_attach_a_push_to_a_device_replaced_during_the_request(client, monkeypatch):
+    module = client.module
+    module.store.put("default", "phone-0001", Device().target("https://old.test/private"))
+
+    def replace():
+        module.store.put("default", "phone-0001", Device().target("https://new.test/private"))
+        return {"name": "talaria-notify", "last": {"default": {"phone-0001": {"ok": True, "host": "old.test"}}}}
+
+    monkeypatch.setattr(module.cli, "ask_relay", replace)
+    device = client.get(f"{BASE}/default/status").json()["devices"][0]
+    assert device["host"] == "new.test" and device["last"] is None
+    assert "registration" not in device
+
+
+def test_a_late_test_push_cannot_delete_a_replacement(client, monkeypatch):
+    module = client.module
+    target = Device().target("https://push.test/private")
+    module.store.put("default", "phone-0001", target)
+
+    def replace(sent_to, body):
+        module.store.put("default", "phone-0001", target)
+        return module.delivery.Result(False, "HTTP 410", gone=True)
+
+    monkeypatch.setattr(module.delivery, "send", replace)
+    answer = client.post(f"{BASE}/default/devices/phone-0001/test").json()
+    assert not answer["sent"] and not answer["removed"]
+    assert "phone-0001" in module.store.devices("default")
+
+
 @pytest.mark.parametrize("path", [
     f"{BASE}/default/devices/short",
     f"{BASE}/default/devices/has.dot.in.it",
