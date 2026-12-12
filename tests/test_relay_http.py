@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from talaria_notify import relay as relay_module, store
+from talaria_notify import relay as relay_module, store, webpush
 from helpers import Device, PushServer
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -119,10 +119,40 @@ def test_notify_reaches_the_device_and_other_paths_do_nothing(port):
     server.close()
 
 
-def test_a_request_too_large_is_refused(port):
-    relay_module.start()
-    wait_listening(port)
-    assert call(port, paired("default") + "/notify", b"x" * (relay_module.MAX_REQUEST_BYTES + 1))[0] == 413
+@pytest.mark.parametrize("size", [webpush.MAX_PLAINTEXT_BYTES, webpush.MAX_PLAINTEXT_BYTES + 1])
+def test_the_relay_applies_the_push_limit_to_utf8_bytes(port, size):
+    server, device = PushServer(), Device()
+    try:
+        target = device.target(server.url("/phone"), kinds=["delivery"])
+        store.put("default", "phone-0001", store.check_target(target, allow_http=True))
+        relay_module.start()
+        wait_listening(port)
+        # Both messages fit by character count. Only the first fits after encoding.
+        prefix = '{"kind": "delivery", "body": "通知'.encode()
+        body = prefix + b"x" * (size - len(prefix) - 2) + b'"}'
+        assert call(port, paired() + "/notify", body) == (200, {"status": "sent", "devices": 1, "sent": 1})
+        (_, _, sealed), = server.received
+        if size == webpush.MAX_PLAINTEXT_BYTES:
+            assert len(sealed) == webpush.MAX_BODY_BYTES and device.open(sealed) == body
+        else:
+            assert json.loads(device.open(sealed)) == {"kind": "delivery", "trimmed": True}
+    finally:
+        server.close()
+
+
+def test_the_largest_request_is_trimmed_and_one_extra_byte_is_refused(port):
+    server, device = PushServer(), Device()
+    try:
+        store.put("default", "phone-0001", store.check_target(device.target(server.url("/upA")), allow_http=True))
+        relay_module.start()
+        wait_listening(port)
+        body = b'{"kind":"reply"}'.ljust(relay_module.MAX_REQUEST_BYTES)
+        assert call(port, paired() + "/notify", body)[1]["sent"] == 1
+        assert call(port, paired() + "/notify", body + b" ")[0] == 413
+        (_, _, sealed), = server.received
+        assert json.loads(device.open(sealed)) == {"kind": "reply", "trimmed": True}
+    finally:
+        server.close()
 
 
 def test_a_newer_copy_takes_the_port_over(port):

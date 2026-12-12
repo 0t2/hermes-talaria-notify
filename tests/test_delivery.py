@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
+from types import SimpleNamespace
 
 import pytest
 from cryptography import x509
@@ -138,6 +139,33 @@ def test_a_server_error_is_tried_again_in_the_background(server):
     assert wait_for(lambda: relay.status()["last"]["default"]["phone-0001"]["ok"])
     assert server.paths() == ["/flaky"] * 3
     assert relay.status()["sent"] == 1 and relay.status()["failed"] == 0
+
+
+@pytest.mark.parametrize("terminal_code", [410, 429, 507])
+def test_only_the_final_retry_result_affects_a_registration(server, terminal_code):
+    endpoint = server.url("/phone")
+    register("default", "phone-0001", Device(), endpoint)
+    store.note("default", "phone-0001", endpoint, False)
+    before = store.devices("default")
+    server.answers["/phone"] = [408, terminal_code]
+    relay = relay_module.Relay()
+    try:
+        assert relay.deliver("default", NOTIFY)["status"] == "retrying"
+        assert wait_for(lambda: relay.status()["failed"] == 1)
+        state = relay.status()
+        last = state["last"]["default"]["phone-0001"]
+        assert state["waiting"] == 0 and not last["retrying"]
+        assert last["reason"].startswith(f"HTTP {terminal_code}")
+        assert last["removed"] == (terminal_code == 410)
+        assert server.paths() == ["/phone", "/phone"]
+        if terminal_code == 410:
+            assert store.devices("default") == {}
+        elif terminal_code == 429:
+            assert store.devices("default") == before
+        else:
+            assert store.devices("default")["phone-0001"]["failures"] == 2
+    finally:
+        relay.stop()
 
 
 def test_retries_stop_after_the_last_delay(server):
@@ -509,6 +537,39 @@ def test_the_retries_that_wait_are_limited(monkeypatch):
     assert not delivery.Retrier(lambda *args: None).add("default", "phone-0001", target, NOTIFY, attempt=4)  # none left
 
 
+def test_an_active_retry_holds_its_slot_until_it_finishes(server, monkeypatch):
+    monkeypatch.setattr(delivery, "MAX_WAITING", 1)
+    register("alice", "phone-0001", Device(), server.url("/first"))
+    register("bob", "phone-0002", Device(), server.url("/second"))
+    server.answers["/first"] = [503, 201]
+    server.answers["/second"] = [503, 503, 201]
+    relay = relay_module.Relay()
+    started, resume = threading.Event(), threading.Event()
+    send = relay._retrier._sender.send
+
+    def hold_retry(target, body):
+        started.set()
+        resume.wait(5)
+        return send(target, body)
+
+    monkeypatch.setattr(relay._retrier._sender, "send", hold_retry)
+    try:
+        assert relay.deliver("alice", NOTIFY)["status"] == "retrying"
+        assert started.wait(2) and relay.status()["waiting"] == 1
+        assert relay.deliver("bob", NOTIFY)["status"] == "failed"
+        assert store.devices("bob")["phone-0002"]["failures"] == 1
+        resume.set()
+        assert wait_for(lambda: relay.status()["sent"] == 1)
+        assert relay.deliver("bob", NOTIFY)["status"] == "retrying"
+        assert wait_for(lambda: relay.status()["sent"] == 2)
+        assert relay.status()["waiting"] == 0 and relay.status()["failed"] == 1
+        assert "failures" not in store.devices("bob")["phone-0002"]
+        assert server.paths() == ["/first", "/second", "/first", "/second", "/second"]
+    finally:
+        resume.set()
+        relay.stop()
+
+
 def test_a_full_retry_queue_makes_the_first_failure_the_last(server, monkeypatch):
     monkeypatch.setattr(delivery, "MAX_WAITING", 0)
     register("default", "phone-0001", Device(), server.url("/flaky"))
@@ -569,6 +630,31 @@ def test_a_device_that_keeps_failing_is_tried_once_in_a_while_until_it_answers(s
     tablet = store.devices("default")["tablet-001"]
     assert "failures" not in tablet and "failing_since" not in tablet and tablet["last_ok_at"] > 0
     assert not store.failing(tablet)
+
+
+def test_a_failed_probe_restarts_the_quiet_period_and_success_restores_retries(server, monkeypatch):
+    now = 1_800_000_000
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: now))
+    endpoint = server.url("/phone")
+    register("default", "phone-0001", Device(), endpoint)
+    for _ in range(store.QUIET_AFTER_FAILURES):
+        store.note("default", "phone-0001", endpoint, False)
+    server.answers["/phone"] = [503, 201, 503, 201]
+    relay = relay_module.Relay()
+    try:
+        for expected in ("failed", "sent"):
+            now += store.PROBE_SECONDS - 1
+            assert "tried again later" in relay.deliver("default", NOTIFY)["reason"]
+            now += 1
+            assert relay.deliver("default", NOTIFY)["status"] == expected
+            assert relay.status()["waiting"] == 0
+        assert server.paths() == ["/phone", "/phone"]
+        assert relay.deliver("default", NOTIFY)["status"] == "retrying"
+        assert wait_for(lambda: relay.status()["sent"] == 2)
+        assert server.paths() == ["/phone"] * 4
+        assert "failures" not in store.devices("default")["phone-0001"]
+    finally:
+        relay.stop()
 
 
 def test_a_registration_that_failed_for_too_long_is_removed(server, monkeypatch):
