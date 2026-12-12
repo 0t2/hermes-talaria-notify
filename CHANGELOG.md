@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The relay trims oversized notifications once before queuing them, so retries keep only the short note.
 - README: how other apps can receive the same notifications, and what limits them (no browser push, since pushes carry no VAPID header; only ntfy tried; one relay per profile).
 
 ## [0.1.0] - 2026-12-10

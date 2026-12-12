@@ -118,7 +118,7 @@ class Relay:
             return {"status": "failed", "reason": "registrations unreadable", "devices": 0}
         if not targets:
             return {"status": "failed", "reason": "no device is registered for this agent", "devices": 0}
-        kind = delivery.kind_of(body)
+        kind, body = delivery.prepare(body)
         targets = {device_id: target for device_id, target in targets.items() if delivery.wanted(target, kind)}
         if not targets:
             return {"status": "skipped", "reason": "no device wants this kind", "devices": 0}

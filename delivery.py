@@ -197,14 +197,19 @@ class _Https(_Watched, urllib.request.HTTPSHandler):
     pass
 
 
-def fit(body: bytes) -> bytes:
-    """`body` as it is when it fits one push message; otherwise a note that says only that
-    something of this kind was left out. Nothing else of the message is read."""
-    if len(body) <= webpush.MAX_PLAINTEXT_BYTES:
-        return body
+def prepare(body: bytes) -> tuple[str | None, bytes]:
+    """Read the original kind for filtering, even when it is too long to go in a trimmed push.
+    First attempts and retries share the same plaintext, encrypted afresh for each send."""
     kind = kind_of(body)
+    if len(body) <= webpush.MAX_PLAINTEXT_BYTES:
+        return kind, body
     small = {"kind": kind, "trimmed": True} if kind is not None and len(kind) <= 64 else {"trimmed": True}
-    return json.dumps(small, separators=(",", ":")).encode()
+    return kind, json.dumps(small, separators=(",", ":")).encode()
+
+
+def fit(body: bytes) -> bytes:
+    """A direct send can also start with a full notification. Prepared bodies already fit."""
+    return body if len(body) <= webpush.MAX_PLAINTEXT_BYTES else prepare(body)[1]
 
 
 def kind_of(body: bytes) -> str | None:

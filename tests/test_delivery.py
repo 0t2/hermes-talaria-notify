@@ -579,3 +579,44 @@ def test_a_registration_that_failed_for_too_long_is_removed(server, monkeypatch)
     relay.deliver("default", NOTIFY)
     assert store.devices("default") == {}
     assert relay.status()["last"]["default"]["phone-0001"]["removed"] is True
+
+
+def test_oversized_messages_are_trimmed_once_before_sends_and_retries(server, monkeypatch):
+    phone, tablet = Device(), Device()
+    register("default", "phone-0001", phone, server.url("/phone"), kinds=["delivery"])
+    register("default", "tablet-001", tablet, server.url("/tablet"))
+    register("default", "other-0001", Device(), server.url("/other"), kinds=["reply"])
+    server.answers["/phone"] = [503]
+    relay = relay_module.Relay()
+    parsed, queued = [], []
+    read_kind, add = delivery.kind_of, relay._retrier.add
+
+    def count(body):
+        parsed.append(len(body))
+        return read_kind(body)
+
+    def record(agent, device_id, target, body):
+        queued.append(body)
+        return add(agent, device_id, target, body)
+
+    monkeypatch.setattr(delivery, "kind_of", count)
+    monkeypatch.setattr(relay._retrier, "add", record)
+    body = json.dumps({"kind": "delivery", "pad": "x" * 60000}).encode()
+    try:
+        assert relay.deliver("default", body)["devices"] == 2
+        assert wait_for(lambda: relay.status()["sent"] == 2)
+        assert parsed == [len(body)]
+        assert len(queued) == 1 and json.loads(queued[0]) == {"kind": "delivery", "trimmed": True}
+        assert sorted(server.paths()) == ["/phone", "/phone", "/tablet"]
+        assert len({sealed for _, _, sealed in server.received}) == 3
+        for path, _, sealed in server.received:
+            assert (phone if path == "/phone" else tablet).open(sealed) == queued[0]
+    finally:
+        relay.stop()
+
+
+def test_oversized_kind_still_filters_before_it_is_left_out(server):
+    register("default", "phone-0001", Device(), server.url("/phone"), kinds=["delivery"])
+    body = json.dumps({"kind": "k" * 6000}).encode()
+    assert relay_module.Relay().deliver("default", body)["status"] == "skipped"
+    assert not server.received
