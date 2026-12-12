@@ -586,7 +586,7 @@ def test_oversized_messages_are_trimmed_once_before_sends_and_retries(server, mo
     register("default", "phone-0001", phone, server.url("/phone"), kinds=["delivery"])
     register("default", "tablet-001", tablet, server.url("/tablet"))
     register("default", "other-0001", Device(), server.url("/other"), kinds=["reply"])
-    server.answers["/phone"] = [503]
+    server.answers["/phone"] = [503, 503]
     relay = relay_module.Relay()
     parsed, queued = [], []
     read_kind, add = delivery.kind_of, relay._retrier.add
@@ -595,9 +595,9 @@ def test_oversized_messages_are_trimmed_once_before_sends_and_retries(server, mo
         parsed.append(len(body))
         return read_kind(body)
 
-    def record(agent, device_id, target, body):
+    def record(agent, device_id, target, body, attempt=1):
         queued.append(body)
-        return add(agent, device_id, target, body)
+        return add(agent, device_id, target, body, attempt)
 
     monkeypatch.setattr(delivery, "kind_of", count)
     monkeypatch.setattr(relay._retrier, "add", record)
@@ -606,9 +606,10 @@ def test_oversized_messages_are_trimmed_once_before_sends_and_retries(server, mo
         assert relay.deliver("default", body)["devices"] == 2
         assert wait_for(lambda: relay.status()["sent"] == 2)
         assert parsed == [len(body)]
-        assert len(queued) == 1 and json.loads(queued[0]) == {"kind": "delivery", "trimmed": True}
-        assert sorted(server.paths()) == ["/phone", "/phone", "/tablet"]
-        assert len({sealed for _, _, sealed in server.received}) == 3
+        assert len(queued) == 2 and queued[0] == queued[1]
+        assert json.loads(queued[0]) == {"kind": "delivery", "trimmed": True}
+        assert sorted(server.paths()) == ["/phone", "/phone", "/phone", "/tablet"]
+        assert len({sealed for _, _, sealed in server.received}) == 4
         for path, _, sealed in server.received:
             assert (phone if path == "/phone" else tablet).open(sealed) == queued[0]
     finally:
@@ -650,6 +651,11 @@ def test_a_device_due_for_a_probe_gets_just_one_while_other_devices_get_each_pus
         for _ in range(4):
             assert relay.deliver("default", NOTIFY) == {"status": "sent", "devices": 2, "sent": 1}
         assert calls.count(tablet) == 1
+        # A device can have the same ID and endpoint in two profiles. Only one is busy.
+        register("other", "tablet-001", Device(), tablet)
+        store.note("other", "tablet-001", tablet, False)
+        assert relay.deliver("other", NOTIFY)["sent"] == 1
+        assert not store.failing(store.devices("other")["tablet-001"])
         finish.set()
         first.join(2)
         assert answers == [{"status": "sent", "devices": 2, "sent": 1}]
@@ -661,4 +667,59 @@ def test_a_device_due_for_a_probe_gets_just_one_while_other_devices_get_each_pus
     finally:
         finish.set()
         first.join(2)
+        relay.stop()
+
+
+@pytest.mark.parametrize("change", ["stop", "register", "unreadable", "send error"])
+def test_a_queued_probe_releases_its_reservation_even_if_it_cannot_finish(change, monkeypatch, caplog):
+    monkeypatch.setattr(store, "QUIET_AFTER_FAILURES", 1)
+    monkeypatch.setattr(store, "PROBE_SECONDS", 0)
+    monkeypatch.setattr(relay_module, "SEND_WORKERS", 1)
+    monkeypatch.setattr(relay_module, "MAX_SENDS", 1)
+    endpoint = "https://push.example/phone"
+    register("default", "phone-0001", Device(), endpoint)
+    store.note("default", "phone-0001", endpoint, False)
+    relay = relay_module.Relay()
+    calls, resume = [], threading.Event()
+
+    def send(target, body):
+        calls.append(target)
+        if change == "send error" and len(calls) == 1:
+            raise OSError
+        return delivery.Result(True, "HTTP 201")
+
+    def unreadable(agent):
+        raise store.Unreadable
+
+    monkeypatch.setattr(relay._sender, "send", send)
+    # Hold the sole worker so the caller times out while the probe is still queued.
+    relay._pool.submit(resume.wait, 5)
+    try:
+        with monkeypatch.context() as queued:
+            queued.setattr(relay_module, "FIRST_ATTEMPT_WAIT_SECONDS", 0)
+            assert relay.deliver("default", NOTIFY)["sent"] == 0
+            assert relay._probing == {("default", "phone-0001")}
+            if change == "stop":
+                relay.stop()
+            else:
+                if change == "register":
+                    # Even the same endpoint can now have new keys.
+                    register("default", "phone-0001", Device(), endpoint)
+                elif change == "unreadable":
+                    queued.setattr(store, "devices", unreadable)
+                resume.set()
+                relay._pool.submit(lambda: None).result(timeout=2)  # all earlier work is done
+        assert not relay._probing
+        assert relay._room.acquire(blocking=False)
+        relay._room.release()
+        assert len(calls) == (1 if change == "send error" else 0)
+        if change == "unreadable":
+            assert "could not check the registration" in caplog.text
+        current = store.devices("default")["phone-0001"]
+        assert current.get("failures", 0) == (0 if change == "register" else 1)
+        if change != "stop":
+            assert relay.deliver("default", NOTIFY)["sent"] == 1
+            assert calls[-1] == current
+    finally:
+        resume.set()
         relay.stop()
