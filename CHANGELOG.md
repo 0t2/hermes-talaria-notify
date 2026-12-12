@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- When a device is due for its 15-minute check, simultaneous notifications now trigger just one attempt. Other devices still receive each notification.
 - The relay trims oversized notifications once before queuing them, so retries keep only the short note.
 - README: how other apps can receive the same notifications, and what limits them (no browser push, since pushes carry no VAPID header; only ntfy tried; one relay per profile).
 

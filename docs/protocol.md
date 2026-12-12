@@ -35,7 +35,9 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 
 `registrations` is `"ok"`, `"damaged"` or `"unreadable"`: what the plugin can do with its file of registrations. In the last two `devices` is empty though devices may have registered, and nothing is forwarded. A `PUT` mends a damaged file (the devices in the old one have to register again); an unreadable one has to be put right on the Hermes host.
 
-For each device, kept across restarts: `last_ok_at` is when a push last went through (written at most once an hour, `null` before the first), `failures` the number of notifications in a row that did not reach it, `failing_since` when that run began. `resting` is true while the plugin leaves the device out: after 5 failures in a row it is tried once every 15 minutes until a push goes through, and after 30 days of that the registration is removed. A `PUT` for the device, or a test that is sent, ends the run.
+The plugin keeps three fields across restarts. `last_ok_at` records the latest successful push (written at most once an hour, `null` before the first), `failures` counts consecutive failed notifications, and `failing_since` records when that run began.
+
+After 5 consecutive failures, `resting` is true for 15 minutes after each failure. The next notification after that interval tries the device once. While that attempt is queued or running, other notifications skip the device. A successful push, a successful test or a `PUT` for the device ends the run. After 30 days of failures the plugin removes the registration.
 
 A push blocked by `allow_http_endpoints` or by an encryption error is reported in `last` without advancing the device's failure count or removing its registration.
 

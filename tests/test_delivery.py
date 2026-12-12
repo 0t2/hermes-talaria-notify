@@ -620,3 +620,45 @@ def test_oversized_kind_still_filters_before_it_is_left_out(server):
     body = json.dumps({"kind": "k" * 6000}).encode()
     assert relay_module.Relay().deliver("default", body)["status"] == "skipped"
     assert not server.received
+
+
+def test_a_device_due_for_a_probe_gets_just_one_while_other_devices_get_each_push(monkeypatch):
+    monkeypatch.setattr(store, "QUIET_AFTER_FAILURES", 1)
+    monkeypatch.setattr(store, "PROBE_SECONDS", 0)
+    monkeypatch.setattr(relay_module, "MAX_SENDS", 3)
+    phone, tablet = "https://push.example/phone", "https://push.example/tablet"
+    register("default", "phone-0001", Device(), phone)
+    register("default", "tablet-001", Device(), tablet)
+    store.note("default", "tablet-001", tablet, False)
+    started, finish = threading.Event(), threading.Event()
+    calls, answers = [], []
+    relay = relay_module.Relay()
+
+    def send(target, body):
+        calls.append(target["endpoint"])
+        if target["endpoint"] == tablet and not started.is_set():
+            started.set()
+            finish.wait(5)
+            return delivery.Result(False, "HTTP 503", retry=True)
+        return delivery.Result(True, "HTTP 201")
+
+    monkeypatch.setattr(relay._sender, "send", send)
+    first = threading.Thread(target=lambda: answers.append(relay.deliver("default", NOTIFY)), daemon=True)
+    first.start()
+    try:
+        assert started.wait(2)
+        for _ in range(4):
+            assert relay.deliver("default", NOTIFY) == {"status": "sent", "devices": 2, "sent": 1}
+        assert calls.count(tablet) == 1
+        finish.set()
+        first.join(2)
+        assert answers == [{"status": "sent", "devices": 2, "sent": 1}]
+        assert calls.count(phone) == 5 and relay.status()["waiting"] == 0
+        assert store.devices("default")["tablet-001"]["failures"] == 2
+        # The reservation is gone. The next probe succeeds and normal delivery resumes.
+        assert relay.deliver("default", NOTIFY)["sent"] == 2
+        assert not store.failing(store.devices("default")["tablet-001"])
+    finally:
+        finish.set()
+        first.join(2)
+        relay.stop()

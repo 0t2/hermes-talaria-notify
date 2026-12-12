@@ -71,6 +71,7 @@ class Relay:
         self.sent = 0
         self.failed = 0
         self._lock = threading.Lock()
+        self._probing: set[tuple[str, str]] = set()  # failing devices with a probe queued or running
         self._retrier = delivery.Retrier(self._note)
         self._sender = delivery.Sender()
         # One pool for every notification; its threads start with the first send.
@@ -122,29 +123,39 @@ class Relay:
         targets = {device_id: target for device_id, target in targets.items() if delivery.wanted(target, kind)}
         if not targets:
             return {"status": "skipped", "reason": "no device wants this kind", "devices": 0}
-        # A device that keeps failing is tried once in a while, not for every notification.
-        outcomes = ["failed" for target in targets.values() if store.resting(target)]
-        if len(outcomes) == len(targets):
-            return {"status": "failed", "reason": "every device failed too often and is tried again later",
-                    "devices": len(targets), "sent": 0}
 
-        def first(device_id: str, target: dict) -> str:
+        def release(probe: tuple[str, str] | None) -> None:
+            if probe is not None:
+                with self._lock:
+                    self._probing.remove(probe)
+            self._room.release()
+
+        def first(device_id: str, target: dict, probe: tuple[str, str] | None) -> str:
             try:
+                if probe is not None:
+                    # A previous probe may have finished between reading the file and claiming
+                    # this device. Check only the occasional probe, never every healthy send.
+                    try:
+                        if store.devices(agent).get(device_id) != target:
+                            return "failed"
+                    except Exception as error:
+                        log.warning("could not check the registration (%s)", type(error).__name__)
+                        return "failed"
                 result = self._sender.send(target, body)
                 if result is None:
                     return "failed"
-                retrying = (not result.ok and result.retry and not store.failing(target)
+                retrying = (not result.ok and result.retry and probe is None
                             and self._retrier.add(agent, device_id, target, body))
                 self._note(agent, device_id, target, result, final=not retrying)
                 return "sent" if result.ok else "retrying" if retrying else "failed"
             finally:
-                self._room.release()
+                release(probe)
 
-        def cancelled(attempt) -> None:
+        def cancelled(attempt, probe) -> None:
             if attempt.cancelled():
-                self._room.release()
+                release(probe)
 
-        attempts = []
+        attempts, outcomes = [], []
         for device_id, target in targets.items():
             if store.resting(target):
                 continue
@@ -153,13 +164,25 @@ class Relay:
                            delivery.Result(False, "too many sends are waiting", counts=False), final=True)
                 outcomes.append("failed")
                 continue
+            probe = (agent, device_id) if store.failing(target) else None
+            if probe is not None:
+                # Claim the probe before queueing it. Another notification can arrive before
+                # this one records its outcome and starts the next quiet period.
+                with self._lock:
+                    if probe in self._probing:
+                        self._room.release()
+                        continue
+                    self._probing.add(probe)
             try:
-                attempt = self._pool.submit(first, device_id, target)
-                attempt.add_done_callback(cancelled)
+                attempt = self._pool.submit(first, device_id, target, probe)
+                attempt.add_done_callback(lambda future, key=probe: cancelled(future, key))
                 attempts.append(attempt)
             except RuntimeError:  # this copy was told to stop
-                self._room.release()
+                release(probe)
                 outcomes.append("failed")
+        if not attempts and not outcomes:
+            return {"status": "failed", "reason": "every device failed too often and is tried again later",
+                    "devices": len(targets), "sent": 0}
         # An attempt that is still running when the wait ends goes on and is noted when it ends;
         # the answer counts it as failed, and keeps what the others achieved.
         done, late = wait(attempts, timeout=FIRST_ATTEMPT_WAIT_SECONDS)
