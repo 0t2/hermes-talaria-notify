@@ -11,6 +11,7 @@ The checks use a temporary registration directory and the relay's workers, statu
 | Workload | Checks |
 | --- | --- |
 | 256 notifications to 16 devices at a fixed time | All 4,096 deliveries succeed. The relay retains 16 results and writes the registration file 16 times after setup. |
+| 128 first attempts queued while 4 devices are removed, 4 register again and 4 start a quiet period | The 4 unchanged devices each receive 8 notifications. A single worker builds the registration index once and reuses it 127 times. The file stays unchanged while the queue drains, and all 128 slots become available again. |
 | 2,112 registrations followed by manual removals, then 64 automatic removals | With no status polling, at most 1,056 results accumulate in the current-registration table. The next status check leaves the original active device and the 32 most recent automatic removals in separate tables. |
 | 720 simulated days, with the same device registered 24 times | Alternating 12 recoveries and 12 removals leave two outcomes, including the untouched registration in a second profile. The test advances a clock without waiting. |
 | 257 temporary failures with 64 KiB notifications | The queue accepts 256 and rejects the next one. Each queued body is a 34-byte trimmed delivery, for 8,704 bytes of bodies in all. Unloading empties the queue. |

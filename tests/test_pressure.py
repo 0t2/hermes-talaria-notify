@@ -1,5 +1,7 @@
 """Offline resource checks. Run python -m pytest --no-skips -s tests/test_pressure.py for counts."""
 import logging
+import threading
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -41,6 +43,54 @@ def test_many_notifications_keep_one_result_per_device(relay, monkeypatch):
     assert (state["sent"], state["failed"], state["waiting"]) == (4096, 0, 0)
     assert len(relay._last) == writes == 16
     print(f"Healthy deliveries {state['sent']}, retained results {len(relay._last)}, registration writes {writes}")
+
+
+def test_full_first_attempt_queue_rechecks_one_revision_after_device_changes(monkeypatch):
+    monkeypatch.setattr(relay_module, "SEND_WORKERS", 1)
+    monkeypatch.setattr(relay_module, "FIRST_ATTEMPT_WAIT_SECONDS", 0)
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: 1800000000))
+    target = Device().target("https://push.test/device", last_ok_at=int(store.time.time()))
+    devices = [f"device-{n:04d}" for n in range(16)]
+    for device in devices:
+        store.put("default", device, target)
+    original = store.devices("default")
+    relay = relay_module.Relay()
+    resume, sent = threading.Event(), Counter()
+
+    def send(target, body):
+        sent[target["registration"]] += 1
+        return delivery.Result(True, "HTTP 201")
+
+    monkeypatch.setattr(relay._sender, "send", send)
+    relay._pool.submit(resume.wait, 10)
+    try:
+        for _ in range(8):
+            assert relay.deliver("default", b"{}")["sent"] == 0
+        assert not relay._room.acquire(blocking=False)
+        for device in devices[:4]:
+            store.remove("default", device)
+        for device in devices[4:8]:
+            store.put("default", device, target)
+        for device in devices[8:12]:
+            for _ in range(store.QUIET_AFTER_FAILURES):
+                store.note("default", device, target["endpoint"], False)
+
+        # One worker makes the cold read deterministic. Successes already have a recent
+        # last_ok_at, so the registration file stays unchanged while the queue drains.
+        before = store.registrations.cache_info()
+        resume.set()
+        relay._pool.submit(lambda: None).result(timeout=5)
+        after = store.registrations.cache_info()
+        assert after.misses - before.misses == 1
+        assert after.hits - before.hits == 127
+        assert sent == {original[device]["registration"]: 8 for device in devices[12:]}
+        assert (relay.sent, relay.failed, relay._retrier.waiting()) == (32, 0, 0)
+        for _ in range(128):
+            assert relay._room.acquire(blocking=False)
+        print("Queued first attempts 128, sent 32, skipped 96, index builds 1, cache hits 127")
+    finally:
+        resume.set()
+        relay.stop()
 
 
 def test_registration_churn_is_bounded_even_without_status_requests(relay, monkeypatch):
