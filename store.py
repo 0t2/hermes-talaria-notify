@@ -257,6 +257,15 @@ def devices(agent: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
+def inbox_targets(recipient: str) -> list[tuple[str, str, dict]]:
+    """All profiles for the installation in one snapshot. Never send to an arbitrary endpoint."""
+    data = _read(folder() / FILENAME)
+    return [(agent, device, target)
+            for agent, devices in data.items() if isinstance(devices, dict)
+            for device, target in devices.items() if isinstance(target, dict)
+            and hashlib.sha256(device.encode()).hexdigest()[:16] == recipient]
+
+
 def agents() -> dict:
     """agent -> number of devices. Raises Unreadable."""
     return {agent: len(found) for agent, found in _read(folder() / FILENAME).items() if isinstance(found, dict) and found}

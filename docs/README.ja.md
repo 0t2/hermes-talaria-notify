@@ -181,6 +181,7 @@ Hermes が定期タスクまたは返信を完了する
 | キー | デフォルト | 意味 |
 |---|---|---|
 | `port` | `8377` | リレーのループバックポート |
+| `private_inbox` | `false` | `talaria-cli` から Android のプライベート受信箱への通知を許可します。本文やタイトルは含まれません。ペアリング後に `talaria push NAME CODE` で有効化、`talaria push NAME off` で無効化します。 |
 | `allow_http_endpoints` | `false` | `http://` のエンドポイントにも送る：TLS なしの自前の ntfy 向け |
 
 `ntfy.sh` を使う場合、設定するものはありません。エンドポイントは最初から `https://` で、Hermes がこのプラグインのために証明書を用意する必要もありません。

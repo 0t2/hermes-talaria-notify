@@ -169,6 +169,7 @@ Hermes 完成一個排程工作或一則回覆
 | 鍵 | 預設值 | 意義 |
 |---|---|---|
 | `port` | `8377` | 中繼使用的 loopback 連接埠 |
+| `private_inbox` | `false` | 允許 `talaria-cli` 發送 Android 私人收件匣提醒，不含訊息正文或標題。配對後用 `talaria push NAME CODE` 啟用，`talaria push NAME off` 停用。 |
 | `allow_http_endpoints` | `false` | 也送到 `http://` 端點：沒有 TLS 的自架 ntfy |
 
 使用 `ntfy.sh` 時不用設定任何東西：它的端點本來就是 `https://`，Hermes 也不需要為這個外掛準備憑證。

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Optional private inbox reminders for Android. Enable `private_inbox` to let talaria-cli request one generic Web Push after an encrypted upload. The plugin has no access to the message through this route.
+
 - The relay checks each device before the first attempt and every retry. Queued notifications skip a device that was removed, registered again or put on hold after repeated failures. A successful test on the same registration lets a queued notification through.
 - The relay keeps the latest outcome for each current registration and up to 32 recent automatic removals across all profiles. Late results leave replacements alone. For registrations written by older dashboards, the relay can detect a changed time, endpoint, key or notification filter, but cannot distinguish identical registrations made in the same second.
 - Status checks copy the results without encoding and decoding the entire history while holding the relay lock.

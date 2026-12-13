@@ -10,6 +10,23 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 
 ## Routes
 
+### `POST private-inbox` (optional)
+
+Enable `plugins.entries.talaria-notify.settings.private_inbox: true` on the dashboard, or set
+`TALARIA_NOTIFY_PRIVATE_INBOX=1` in its environment. Without opt-in this route returns 404.
+After the encrypted upload succeeds the paired CLI may send a JSON object with exactly two fields.
+`recipient` is the first 16 lowercase hex digits of SHA-256 of the Android device ID (UTF-8).
+`kid` is the 24 lowercase hex digits identifying the inbox key in the encrypted filename.
+Neither field authorizes requests. The normal Hermes sign-in is required.
+
+The route uses an existing registration. It sends once across matching profiles, respects the
+`private-inbox` kind filter and resting devices, and refuses conflicting subscriptions (409).
+Unknown recipients return 404 and invalid fields return 400. A Web Push encrypts the ASCII
+string `talaria.inbox.v1.` followed by `kid`. Android checks the local pairing before showing
+a generic reminder. No preview, path, pairing secret or message is supplied to this route.
+`{"sent":true}` means the push server accepted the request. Failure does not retry the upload,
+affect normal delivery counters or prevent manual retrieval through Hermes Files.
+
 ### `GET agents/{agent}/status`
 
 ```json
