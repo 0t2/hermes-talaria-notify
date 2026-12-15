@@ -1,7 +1,7 @@
 name: talaria-notify
 label: Talaria Notify
 kind: standalone
-version: "0.1.0"
+version: "0.2.0"
 manifest_version: 2
 requires_hermes: ">=0.23.6"
 license: MIT

@@ -271,7 +271,7 @@ python -m pytest --no-skips    # 需要 pytest、cryptography、fastapi 和 http
 
 ## 项目状态
 
-版本 0.1.0，第一个发布的版本。目前在一部 Android 手机上用过，分别经由 `ntfy.sh` 和放在 Tailscale 后面的自建 ntfy（[上面的示例](#示例docker-中的-ntfy-配合-tailscale-serve)），也对着本地的推送服务器用过。
+版本 0.2.0。私人收件箱的到件提醒默认关闭。目前在一部 Android 手机上用过，分别经由 `ntfy.sh` 和放在 Tailscale 后面的自建 ntfy（[上面的示例](#示例docker-中的-ntfy-配合-tailscale-serve)），也对着本地的推送服务器用过。
 
 ## 致谢
 

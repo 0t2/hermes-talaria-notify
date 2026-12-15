@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 NAME = "talaria-notify"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PROTOCOL = 1
 DEFAULT_PORT = 8377
 CONNECTOR = "hermes-mobile-app-connector"
