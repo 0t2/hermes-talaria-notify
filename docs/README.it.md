@@ -173,6 +173,7 @@ Nel `config.yaml` della home principale di Hermes, sotto `plugins.entries.talari
 | Chiave | Valore predefinito | Significato |
 |---|---|---|
 | `port` | `8377` | Porta di loopback del relay |
+| `private_inbox` | `false` | Consente gli avvisi di `talaria-cli` per la posta privata di Android senza testo né titolo. Dopo l’abbinamento usa `talaria push NAME CODE` per attivarli o `talaria push NAME off` per disattivarli. |
 | `allow_http_endpoints` | `false` | Invia anche agli endpoint `http://`: un ntfy ospitato in proprio senza TLS |
 
 Con `ntfy.sh` non c’è nulla da impostare: i suoi endpoint sono già `https://`, e a Hermes non serve alcun certificato per questo plugin.

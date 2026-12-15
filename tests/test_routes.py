@@ -221,3 +221,41 @@ def test_the_test_route_sends_to_that_device_only(client, monkeypatch):
     assert client.post(f"{BASE}/default/devices/tablet-001/test").json()["removed"] is True
     assert [d["id"] for d in client.get(f"{BASE}/default/status").json()["devices"]] == ["phone-0001"]
     server.close()
+
+
+def test_inbox_reminders_are_opt_in_and_never_carry_content(client, monkeypatch):
+    import hashlib
+    url = "/api/plugins/talaria-notify/private-inbox"
+    data = {"recipient": hashlib.sha256(b"phone-0001").hexdigest()[:16], "kid": "a" * 24}
+    monkeypatch.delenv("TALARIA_NOTIFY_PRIVATE_INBOX", raising=False)
+    monkeypatch.setattr(client.module.settings, "_settings", lambda: {})
+    assert client.post(url, json=data).status_code == 404
+    monkeypatch.setenv("TALARIA_NOTIFY_PRIVATE_INBOX", "1")
+    assert client.post(url, json=data).status_code == 404
+    for invalid in ({"text": "x"}, {"kid": 1}, {"recipient": "A"}, {"kid": "a" * 25}):
+        assert client.post(url, json={**data, **invalid}).status_code == 400
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
+    server, phone = PushServer(), Device()
+    try:
+        target = phone.target(server.url("/one"))
+        for name in ("default", "other"):
+            assert client.put(f"{BASE}/{name}/devices/phone-0001", json=target).is_success
+        client.put(f"{BASE}/other/devices/tablet-001", json=Device().target(server.url("/two")))
+        assert client.post(url, json=data).json() == {"sent": True}
+        assert server.paths() == ["/one"]
+        assert phone.open(server.received[0][2]) == b"talaria.inbox.v1." + b"a" * 24
+        client.put(f"{BASE}/other/devices/phone-0001", json=Device().target(server.url("/two")))
+        assert client.post(url, json=data).status_code == 409
+        client.delete(f"{BASE}/other/devices/phone-0001")
+        monkeypatch.delenv("TALARIA_NOTIFY_PRIVATE_INBOX")
+        assert client.post(url, json=data).status_code == 404
+        monkeypatch.setattr(client.module.settings, "_settings", lambda: {"private_inbox": True})
+        # A registration removed just after lookup must not receive even a generic reminder.
+        with monkeypatch.context() as changed:
+            changed.setattr(client.module.store, "devices", lambda agent: {})
+            assert client.post(url, json=data).json() == {"sent": False}
+        monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "0")
+        assert client.post(url, json=data).json() == {"sent": False}
+        assert server.paths() == ["/one"]
+    finally:
+        server.close()

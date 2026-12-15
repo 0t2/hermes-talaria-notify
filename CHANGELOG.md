@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Optional private inbox reminders for Android. Enable `private_inbox` to let talaria-cli request one generic Web Push after an encrypted upload. The plugin has no access to the message through this route.
+
 - README: how other apps can receive the same notifications, and what limits them (no browser push, since pushes carry no VAPID header; only ntfy tried; one relay per profile).
 
 ## [0.1.0] - 2026-12-10

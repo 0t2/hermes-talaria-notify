@@ -175,6 +175,7 @@ In der `config.yaml` im obersten Hermes-Home-Verzeichnis, unter `plugins.entries
 | Schlüssel | Standard | Bedeutung |
 |---|---|---|
 | `port` | `8377` | Loopback-Port des Relays |
+| `private_inbox` | `false` | Android-Hinweise von `talaria-cli` für den privaten Posteingang ohne Text und Titel erlauben. Nach dem Koppeln mit `talaria push NAME CODE` aktivieren oder mit `talaria push NAME off` ausschalten. |
 | `allow_http_endpoints` | `false` | Auch an `http://`-Endpunkte senden: ein selbst gehostetes ntfy ohne TLS |
 
 Bei `ntfy.sh` gibt es nichts einzustellen: Dessen Endpunkte sind bereits `https://`, und Hermes braucht für dieses Plugin kein Zertifikat.

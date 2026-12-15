@@ -169,6 +169,7 @@ In `config.yaml` of the root Hermes home, under `plugins.entries.talaria-notify.
 | Key | Default | Meaning |
 |---|---|---|
 | `port` | `8377` | Loopback port of the relay |
+| `private_inbox` | `false` | Allow optional Android private inbox reminders from `talaria-cli`. The push contains no message text or title. Use `talaria push NAME CODE` after pairing, or `talaria push NAME off` to stop. |
 | `allow_http_endpoints` | `false` | Also send to `http://` endpoints: a self-hosted ntfy without TLS |
 
 With `ntfy.sh` there is nothing to set: its endpoints are `https://` already, and Hermes needs no certificate for this plugin.

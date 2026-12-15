@@ -169,6 +169,7 @@ Hermes가 예약 작업이나 답변을 마칩니다
 | 키 | 기본값 | 의미 |
 |---|---|---|
 | `port` | `8377` | 릴레이의 루프백 포트 |
+| `private_inbox` | `false` | `talaria-cli`의 Android 개인 받은편지함 알림을 허용합니다. 본문과 제목은 전송하지 않습니다. 페어링 후 `talaria push NAME CODE`로 켜고 `talaria push NAME off`로 끕니다. |
 | `allow_http_endpoints` | `false` | `http://` 엔드포인트로도 보내기: TLS 없이 직접 호스팅하는 ntfy |
 
 `ntfy.sh`를 쓴다면 설정할 것이 없습니다. `ntfy.sh`의 엔드포인트는 이미 `https://`이고, Hermes는 이 플러그인 때문에 인증서가 필요하지 않습니다.

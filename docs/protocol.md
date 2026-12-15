@@ -10,6 +10,23 @@ All routes below are under `/api/plugins/talaria-notify/` on the Hermes dashboar
 
 ## Routes
 
+### `POST private-inbox` (optional)
+
+Enable `plugins.entries.talaria-notify.settings.private_inbox: true` on the dashboard, or set
+`TALARIA_NOTIFY_PRIVATE_INBOX=1` in its environment. Without opt-in this route returns 404.
+After the encrypted upload succeeds the paired CLI may send a JSON object with exactly two fields.
+`recipient` is the first 16 lowercase hex digits of SHA-256 of the Android device ID (UTF-8).
+`kid` is the 24 lowercase hex digits identifying the inbox key in the encrypted filename.
+Neither field authorizes requests. The normal Hermes sign-in is required.
+
+The route uses an existing registration. It sends once across matching profiles, respects the
+`private-inbox` kind filter and resting devices, and refuses conflicting subscriptions (409).
+Unknown recipients return 404 and invalid fields return 400. A Web Push encrypts the ASCII
+string `talaria.inbox.v1.` followed by `kid`. Android checks the local pairing before showing
+a generic reminder. No preview, path, pairing secret or message is supplied to this route.
+`{"sent":true}` means the push server accepted the request. Failure does not retry the upload,
+affect normal delivery counters or prevent manual retrieval through Hermes Files.
+
 ### `GET agents/{agent}/status`
 
 ```json
@@ -85,7 +102,11 @@ Sends one test message to that device. Answers `{"sent": true, "reason": "HTTP 2
 
 One delivery attempt has 10 seconds for name resolution, connection setup, sending and the push server's reply. Queued pushes are dropped when Hermes stops or unloads the plugin, and attempts in flight can be interrupted. Talaria's own check brings the report later.
 
-A Web Push message (`aes128gcm`, RFC 8291) for the device's keys, sent without VAPID: a push service that requires an `Authorization` header, as the push services of browsers do, refuses it. Decrypted, it is a JSON object in one of the forms below.
+A Web Push message (`aes128gcm`, RFC 8291) for the device's keys, sent without VAPID. A push service that requires an `Authorization` header, such as a browser push service, refuses it.
+
+**Private inbox reminder.** Only the optional `POST private-inbox` route sends the ASCII marker described above. It can prompt a local notification for a matching installation. It never opens a message or supplies trusted content. Clients that do not support the marker should discard it.
+
+All other decrypted pushes are JSON objects in one of the forms below.
 
 **As the Hermes Mobile plugin sent it.** `kind` (`reply`, `delivery`, `approval`, `clarify`, `input`, `sudo`, `secret`, `turn_error`, `credits`, `system`), `hermes.session_id`, and `hermes.sealed.data`: base64, the first 12 bytes a nonce, the rest AES-256-GCM under the `preview_key`, with `hermes-preview-v1:` followed by the profile's `install_id` as associated data. The opened preview has `title`, `subtitle`, `body` and `hermes` (`profile`, `source`, `session_id`, `kind`).
 

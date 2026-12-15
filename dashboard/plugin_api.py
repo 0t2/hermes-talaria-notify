@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 import time
 import types
@@ -110,6 +111,36 @@ def delete_device(agent: str, device_id: str):
         return {"devices": store.remove(agent, device_id)}
     except store.Unreadable as error:
         raise HTTPException(500, str(error)) from None
+
+
+@router.post("/private-inbox")
+def private_inbox(signal: dict = Body(...)):
+    """An opt-in wake-up for one Android installation. No message or Files access."""
+    if not settings.private_inbox():
+        raise HTTPException(404, "private inbox reminders disabled")
+    if (signal.keys() != {"recipient", "kid"}
+            or any(not isinstance(value, str) for value in signal.values())
+            or not re.fullmatch("[0-9a-f]{16}", signal["recipient"])
+            or not re.fullmatch("[0-9a-f]{24}", signal["kid"])):
+        raise HTTPException(400, "invalid inbox reminder")
+    try:
+        matches = store.inbox_targets(signal["recipient"])
+        if not matches:
+            raise HTTPException(404, "unknown recipient")
+        # Profiles on a phone normally share the same subscription. Fail closed on conflicts.
+        if len({(device, t["endpoint"], t["p256dh"], t["auth"]) for _, device, t in matches}) != 1:
+            raise HTTPException(409, "conflicting registrations")
+        for agent, device, target in matches:
+            if not delivery.wanted(target, "private-inbox") or store.resting(target):
+                continue
+            # Recheck the registration just before delivery, including any quiet period.
+            current = store.devices(agent).get(device)
+            if current == target:
+                result = delivery.send(target, b"talaria.inbox.v1." + signal["kid"].encode("ascii"))
+                return {"sent": result.ok}
+        return {"sent": False}
+    except (store.Unreadable, KeyError, TypeError):
+        raise HTTPException(500, "registrations unavailable") from None
 
 
 @router.post("/agents/{agent}/devices/{device_id}/test")
