@@ -277,7 +277,7 @@ Vedi [AGENTS.md](../AGENTS.md) per ciò che deve restare vero quando si modifica
 
 ## Stato
 
-Versione 0.1.0, la prima rilasciata. È stata usata su un solo telefono Android, tramite `ntfy.sh` e tramite un ntfy ospitato in proprio dietro Tailscale ([l’esempio qui sopra](#esempio-ntfy-in-docker-dietro-tailscale-serve)), e con un server di push locale.
+Versione 0.2.0. Gli avvisi della posta in arrivo privata sono disattivati per impostazione predefinita. È stata usata su un solo telefono Android, tramite `ntfy.sh` e tramite un ntfy ospitato in proprio dietro Tailscale ([l’esempio qui sopra](#esempio-ntfy-in-docker-dietro-tailscale-serve)), e con un server di push locale.
 
 ## Ringraziamenti
 

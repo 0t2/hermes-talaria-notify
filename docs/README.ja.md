@@ -283,7 +283,7 @@ python -m pytest --no-skips    # pytest、cryptography、fastapi、httpx が必�
 
 ## 開発状況
 
-バージョン 0.1.0、最初のリリースです。これまでに 1 台の Android スマートフォンで、`ntfy.sh` 経由と、Tailscale の後ろに置いた自前の ntfy 経由（[上の例](#例tailscale-serve-の後ろに置いた-docker-の-ntfy)）で使い、ローカルのプッシュサーバーに対しても使っています。
+バージョン 0.2.0 です。プライベート受信箱の通知は初期設定ではオフです。これまでに 1 台の Android スマートフォンで、`ntfy.sh` 経由と、Tailscale の後ろに置いた自前の ntfy 経由（[上の例](#例tailscale-serve-の後ろに置いた-docker-の-ntfy)）で使い、ローカルのプッシュサーバーに対しても使っています。
 
 ## 謝辞
 

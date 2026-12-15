@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+### Added
+
 - Optional private inbox reminders for Android. Enable `private_inbox` to let talaria-cli request one generic Web Push after an encrypted upload. The plugin has no access to the message through this route.
+
+### Changed
 
 - The relay checks each device before the first attempt and every retry. Queued notifications skip a device that was removed, registered again or put on hold after repeated failures. A successful test on the same registration lets a queued notification through.
 - The relay keeps the latest outcome for each current registration and up to 32 recent automatic removals across all profiles. Late results leave replacements alone. For registrations written by older dashboards, the relay can detect a changed time, endpoint, key or notification filter, but cannot distinguish identical registrations made in the same second.
@@ -49,5 +55,6 @@
 - `doctor` and the status route ask the relay directly, whatever proxy the environment names. With `http_proxy` set they used to report that no relay was listening.
 - Tests run on every pull request (`.github/workflows/test.yml`), and a skipped test fails the run.
 
-[Unreleased]: https://github.com/0t2/hermes-talaria-notify/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/0t2/hermes-talaria-notify/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/0t2/hermes-talaria-notify/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/0t2/hermes-talaria-notify/releases/tag/v0.1.0

@@ -275,7 +275,7 @@ Veja em [AGENTS.md](../AGENTS.md) o que precisa continuar valendo quando o códi
 
 ## Status
 
-Versão 0.1.0, a primeira lançada. Foi usado em um celular Android, pelo `ntfy.sh` e por um ntfy auto-hospedado atrás do Tailscale ([o exemplo acima](#exemplo-ntfy-no-docker-atrás-do-tailscale-serve)), e com um servidor de push local.
+Versão 0.2.0. Os avisos da caixa de entrada privada ficam desativados por padrão. Foi usado em um celular Android, pelo `ntfy.sh` e por um ntfy auto-hospedado atrás do Tailscale ([o exemplo acima](#exemplo-ntfy-no-docker-atrás-do-tailscale-serve)), e com um servidor de push local.
 
 ## Agradecimentos
 
