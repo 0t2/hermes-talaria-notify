@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 import time
 import types
@@ -67,10 +68,21 @@ def _names(agent: str, device_id: str | None = None) -> None:
 def status(agent: str):
     """What the app needs to pair, and how the last pushes went. Never an endpoint or a key."""
     _names(agent)
+    try:
+        before = store.revision()
+    except store.Unreadable:
+        before = None
     relay = cli.ask_relay()
     relay_ok = bool(relay) and relay.get("name") == settings.NAME
     last = ((relay or {}).get("last") or {}).get(agent, {}) if relay_ok else {}
     registered, registrations = _registered(agent)
+    if last:
+        # Do not attach the previous device's result if the file changed during the request.
+        try:
+            if before != store.revision():
+                last = {}
+        except store.Unreadable:
+            last = {}
     return {
         "protocol": settings.PROTOCOL,
         "version": settings.VERSION,
@@ -112,6 +124,32 @@ def delete_device(agent: str, device_id: str):
         raise HTTPException(500, str(error)) from None
 
 
+@router.post("/private-inbox")
+def private_inbox(signal: dict = Body(...)):
+    """An opt-in wake-up for one Android installation. No message or Files access."""
+    if not settings.private_inbox():
+        raise HTTPException(404, "private inbox reminders disabled")
+    if (signal.keys() != {"recipient", "kid"}
+            or any(not isinstance(value, str) for value in signal.values())
+            or not re.fullmatch("[0-9a-f]{16}", signal["recipient"])
+            or not re.fullmatch("[0-9a-f]{24}", signal["kid"])):
+        raise HTTPException(400, "invalid inbox reminder")
+    try:
+        matches = store.inbox_targets(signal["recipient"])
+        if not matches:
+            raise HTTPException(404, "unknown recipient")
+        # Profiles on a phone normally share the same subscription. Fail closed on conflicts.
+        if len({(device, t["endpoint"], t["p256dh"], t["auth"]) for _, device, t in matches}) != 1:
+            raise HTTPException(409, "conflicting registrations")
+        for agent, device, target in matches:
+            if delivery.wanted(target, "private-inbox") and store.can_send(agent, device, target):
+                result = delivery.send(target, b"talaria.inbox.v1." + signal["kid"].encode("ascii"))
+                return {"sent": result.ok}
+        return {"sent": False}
+    except (store.Unreadable, KeyError, TypeError):
+        raise HTTPException(500, "registrations unavailable") from None
+
+
 @router.post("/agents/{agent}/devices/{device_id}/test")
 def test_device(agent: str, device_id: str):
     """Send one test message straight to this device, without the Hermes Mobile plugin.
@@ -128,8 +166,7 @@ def test_device(agent: str, device_id: str):
     body = json.dumps({"kind": "test", "title": "Talaria", "body": "Test notification",
                        "talaria": {"test": True, "sent_at": int(time.time())}}).encode()
     result = delivery.send(target, body)
-    if result.gone:
-        store.remove(agent, device_id, endpoint=target["endpoint"])
-    elif result.ok:
-        store.note(agent, device_id, target["endpoint"], True)  # a device that kept failing is back
-    return {"sent": result.ok, "reason": result.reason, "host": store.host_of(target), "removed": result.gone}
+    removed = False
+    if result.gone or result.ok:
+        removed = store.note(agent, device_id, target["endpoint"], result.ok, target=target, gone=result.gone)
+    return {"sent": result.ok, "reason": result.reason, "host": store.host_of(target), "removed": removed}

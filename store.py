@@ -17,7 +17,9 @@ import secrets
 import socket
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 MAX_DEVICES = 16  # per agent
@@ -255,9 +257,62 @@ def devices(agent: str) -> dict:
     return found if isinstance(found, dict) else {}
 
 
+def inbox_targets(recipient: str) -> list[tuple[str, str, dict]]:
+    """All profiles for the installation in one snapshot. Never send to an arbitrary endpoint."""
+    data = _read(folder() / FILENAME)
+    return [(agent, device, target)
+            for agent, devices in data.items() if isinstance(devices, dict)
+            for device, target in devices.items() if isinstance(target, dict)
+            and hashlib.sha256(device.encode()).hexdigest()[:16] == recipient]
+
+
 def agents() -> dict:
     """agent -> number of devices. Raises Unreadable."""
     return {agent: len(found) for agent, found in _read(folder() / FILENAME).items() if isinstance(found, dict) and found}
+
+
+def revision() -> tuple | None:
+    """Writers replace the whole file, including writers in another Hermes process."""
+    path = folder() / FILENAME
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise Unreadable(f"{path.name} cannot be opened ({type(error).__name__})") from None
+    return path, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+
+class _Registration(NamedTuple):
+    identity: int | bytes
+    endpoint_hash: bytes
+    failed_at: int | None
+
+
+def _endpoint_hash(target: dict) -> bytes:
+    return hashlib.sha256(str(target.get("endpoint")).encode("utf-8", "surrogatepass")).digest()
+
+
+@lru_cache(maxsize=1)
+def registrations(revision: tuple | None) -> dict[tuple[str, str], _Registration]:
+    """Read-only index for workers and status checks. Keep no endpoints or keys between requests."""
+    data = _read(revision[0]) if revision else {}
+    return {(agent, device_id): _Registration(registration_id(target), _endpoint_hash(target),
+                                             _count(target.get("failed_at")) if failing(target) else None)
+            for agent, devices in data.items() if isinstance(devices, dict)
+            for device_id, target in devices.items() if isinstance(target, dict)}
+
+
+def registration_id(target: dict) -> int | bytes:
+    """An older dashboard writes no generation number. Compare the fields it did write,
+    excluding delivery history, without keeping endpoints or keys in the relay's index.
+    Two identical registrations in the same second are indistinguishable on that dashboard."""
+    generation = target.get("registration")
+    if type(generation) is int:
+        return generation
+    fields = ("registered_at", "endpoint", "p256dh", "auth", "kinds")
+    identity = [target.get(field) for field in fields]
+    return hashlib.sha256(json.dumps(identity).encode()).digest()
 
 
 def put(agent: str, device_id: str, target: dict) -> int:
@@ -268,7 +323,8 @@ def put(agent: str, device_id: str, target: dict) -> int:
         mine = data.setdefault(agent, {})
         if device_id not in mine and len(mine) >= MAX_DEVICES:
             raise TargetError(f"{MAX_DEVICES} devices are registered already")
-        mine[device_id] = dict(target, registered_at=int(time.time()))
+        # A device can register again at the same endpoint in the very same second.
+        mine[device_id] = dict(target, registered_at=int(time.time()), registration=secrets.randbits(96))
         return True
     return len(_change(change, registering=True)[agent])
 
@@ -299,17 +355,30 @@ def failing(target: dict) -> bool:
     return _count(target.get("failures")) >= QUIET_AFTER_FAILURES
 
 
+def _quiet(failed_at: int) -> bool:
+    return 0 <= time.time() - failed_at < PROBE_SECONDS
+
+
 def resting(target: dict) -> bool:
     """Whether this device is left out for now: failing, and tried less than PROBE_SECONDS ago."""
-    return failing(target) and 0 <= time.time() - _count(target.get("failed_at")) < PROBE_SECONDS
+    return failing(target) and _quiet(_count(target.get("failed_at")))
 
 
-def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
+def can_send(agent: str, device_id: str, target: dict) -> bool:
+    """Recheck a queued attempt on its worker. A test push may have cleared the failures,
+    or another notification may have started a new quiet period while this job waited."""
+    current = registrations(revision()).get((agent, device_id))
+    return (current is not None and current.identity == registration_id(target)
+            and current.endpoint_hash == _endpoint_hash(target)
+            and (current.failed_at is None or not _quiet(current.failed_at)))
+
+
+def note(agent: str, device_id: str, endpoint: str, ok: bool, *, target: dict | None = None,
+         gone: bool = False) -> bool:
     """Keep how the pushes to a registration end: `last_ok_at`, and while they fail `failures`
     (notifications in a row), `failing_since` and `failed_at`. A success is written when it ends
-    a run of failures, otherwise at most once in OK_WRITE_SECONDS. A registration that has failed
-    for FORGET_AFTER_SECONDS is removed, and True returned. One that holds another endpoint by
-    now (the device registered again) is left alone."""
+    a run of failures, otherwise at most once in OK_WRITE_SECONDS. Return True only for a removal
+    (gone or failing for FORGET_AFTER_SECONDS). A replacement registration is left alone."""
     removed = False
 
     def change(data: dict) -> bool:
@@ -317,6 +386,8 @@ def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
         mine = data.get(agent)
         entry = mine.get(device_id) if isinstance(mine, dict) else None
         if not isinstance(entry, dict) or entry.get("endpoint") != endpoint:
+            return False
+        if target is not None and registration_id(entry) != registration_id(target):
             return False
         now = int(time.time())
         if ok:
@@ -329,7 +400,7 @@ def note(agent: str, device_id: str, endpoint: str, ok: bool) -> bool:
         entry["failures"] = _count(entry.get("failures")) + 1
         entry["failing_since"] = _count(entry.get("failing_since")) or now
         entry["failed_at"] = now
-        if now - entry["failing_since"] >= FORGET_AFTER_SECONDS:
+        if gone or now - entry["failing_since"] >= FORGET_AFTER_SECONDS:
             del mine[device_id]
             if not mine:
                 del data[agent]

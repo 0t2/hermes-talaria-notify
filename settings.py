@@ -71,6 +71,13 @@ def port() -> int:
     return _port_of(_port_setting()) or DEFAULT_PORT
 
 
+def private_inbox() -> bool:
+    env = os.environ.get("TALARIA_NOTIFY_PRIVATE_INBOX")
+    if env is not None:
+        return env.strip().lower() in ("1", "true", "yes", "on")
+    return _settings().get("private_inbox") is True
+
+
 def allow_http_endpoints() -> bool:
     env = os.environ.get("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS")
     if env is not None:

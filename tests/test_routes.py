@@ -82,6 +82,35 @@ def test_status_reports_the_relay_and_a_version_that_needs_a_restart(client, mon
     assert client.get(f"{BASE}/default/status").json()["relay"]["listening"] is False
 
 
+def test_status_does_not_attach_a_push_to_a_device_replaced_during_the_request(client, monkeypatch):
+    module = client.module
+    module.store.put("default", "phone-0001", Device().target("https://old.test/private"))
+
+    def replace():
+        module.store.put("default", "phone-0001", Device().target("https://new.test/private"))
+        return {"name": "talaria-notify", "last": {"default": {"phone-0001": {"ok": True, "host": "old.test"}}}}
+
+    monkeypatch.setattr(module.cli, "ask_relay", replace)
+    device = client.get(f"{BASE}/default/status").json()["devices"][0]
+    assert device["host"] == "new.test" and device["last"] is None
+    assert "registration" not in device
+
+
+def test_a_late_test_push_cannot_delete_a_replacement(client, monkeypatch):
+    module = client.module
+    target = Device().target("https://push.test/private")
+    module.store.put("default", "phone-0001", target)
+
+    def replace(sent_to, body):
+        module.store.put("default", "phone-0001", target)
+        return module.delivery.Result(False, "HTTP 410", gone=True)
+
+    monkeypatch.setattr(module.delivery, "send", replace)
+    answer = client.post(f"{BASE}/default/devices/phone-0001/test").json()
+    assert not answer["sent"] and not answer["removed"]
+    assert "phone-0001" in module.store.devices("default")
+
+
 @pytest.mark.parametrize("path", [
     f"{BASE}/default/devices/short",
     f"{BASE}/default/devices/has.dot.in.it",
@@ -221,3 +250,63 @@ def test_the_test_route_sends_to_that_device_only(client, monkeypatch):
     assert client.post(f"{BASE}/default/devices/tablet-001/test").json()["removed"] is True
     assert [d["id"] for d in client.get(f"{BASE}/default/status").json()["devices"]] == ["phone-0001"]
     server.close()
+
+
+def test_inbox_reminders_are_opt_in_and_never_carry_content(client, monkeypatch):
+    import hashlib
+    url = "/api/plugins/talaria-notify/private-inbox"
+    data = {"recipient": hashlib.sha256(b"phone-0001").hexdigest()[:16], "kid": "a" * 24}
+    monkeypatch.delenv("TALARIA_NOTIFY_PRIVATE_INBOX", raising=False)
+    monkeypatch.setattr(client.module.settings, "_settings", lambda: {})
+    assert client.post(url, json=data).status_code == 404
+    monkeypatch.setenv("TALARIA_NOTIFY_PRIVATE_INBOX", "1")
+    assert client.post(url, json=data).status_code == 404
+    for invalid in ({"text": "x"}, {"kid": 1}, {"recipient": "A"}, {"kid": "a" * 25}):
+        assert client.post(url, json={**data, **invalid}).status_code == 400
+    monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "1")
+    server, phone = PushServer(), Device()
+    try:
+        target = phone.target(server.url("/one"))
+        for name in ("default", "other"):
+            assert client.put(f"{BASE}/{name}/devices/phone-0001", json=target).is_success
+        client.put(f"{BASE}/other/devices/tablet-001", json=Device().target(server.url("/two")))
+        assert client.post(url, json=data).json() == {"sent": True}
+        assert server.paths() == ["/one"]
+        assert phone.open(server.received[0][2]) == b"talaria.inbox.v1." + b"a" * 24
+        client.put(f"{BASE}/other/devices/phone-0001", json=Device().target(server.url("/two")))
+        assert client.post(url, json=data).status_code == 409
+        client.delete(f"{BASE}/other/devices/phone-0001")
+        monkeypatch.delenv("TALARIA_NOTIFY_PRIVATE_INBOX")
+        assert client.post(url, json=data).status_code == 404
+        monkeypatch.setattr(client.module.settings, "_settings", lambda: {"private_inbox": True})
+        monkeypatch.setenv("TALARIA_NOTIFY_ALLOW_HTTP_ENDPOINTS", "0")
+        assert client.post(url, json=data).json() == {"sent": False}
+        assert server.paths() == ["/one"]
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("change", ["removed", "replaced", "resting"])
+def test_inbox_reminder_rechecks_the_registration_after_lookup(client, monkeypatch, change):
+    import hashlib
+    monkeypatch.setenv("TALARIA_NOTIFY_PRIVATE_INBOX", "1")
+    store = client.module.store
+    target = Device().target("https://push.test/private")
+    store.put("default", "phone-0001", target)
+    lookup = store.inbox_targets
+
+    def race(recipient):
+        matches = lookup(recipient)
+        if change == "removed":
+            store.remove("default", "phone-0001")
+        elif change == "replaced":
+            store.put("default", "phone-0001", target)
+        else:
+            for _ in range(store.QUIET_AFTER_FAILURES):
+                store.note("default", "phone-0001", target["endpoint"], False)
+        return matches
+
+    monkeypatch.setattr(store, "inbox_targets", race)
+    monkeypatch.setattr(client.module.delivery, "send", lambda *_: pytest.fail("Stale reminder"))
+    data = {"recipient": hashlib.sha256(b"phone-0001").hexdigest()[:16], "kid": "a" * 24}
+    assert client.post("/api/plugins/talaria-notify/private-inbox", json=data).json() == {"sent": False}

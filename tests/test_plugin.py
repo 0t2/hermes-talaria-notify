@@ -153,7 +153,7 @@ running = relay.Relay()
 target = Device().target(f'http://127.0.0.1:{sys.argv[1]}/push')
 for i in range(16):
     store.put('default', f'device-{i:04d}', target)
-running._retrier.add('default', 'device-0000', target, b'{}')
+running._retrier.add('default', 'device-0000', store.devices('default')['device-0000'], b'{}')
 running.deliver('default', b'{}')
 print('main finished', flush=True)
 """

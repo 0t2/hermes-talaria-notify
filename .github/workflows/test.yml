@@ -23,6 +23,16 @@ jobs:
           python-version: ${{ matrix.python }}
       # Everything the tests use, so that none of them is skipped. The plugin itself declares no
       # dependency: cryptography comes with Hermes.
-      - run: python -m pip install pytest cryptography fastapi httpx
+      - run: python -m pip install pytest cryptography fastapi httpx 'coverage>=7.6,<8' 'PyYAML>=6,<7'
+      - name: Check test dependencies and the plugin archive
+        run: |
+          python -m pip check
+          git archive --format=tar HEAD | python -B tests/check_package.py
       # main is what people install: a test that did not run must not pass for one that did.
-      - run: python -m pytest --no-skips
+      - run: python -m coverage run -m pytest --no-skips --ignore=tests/test_pressure.py
+      - name: Check offline delivery and memory limits
+        run: python -m coverage run --append -m pytest --no-skips -s tests/test_pressure.py
+      - name: Report line and branch coverage
+        run: |
+          python -m coverage report
+          python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

@@ -13,5 +13,6 @@ requires_plugins:
   - id: hermes-mobile-app-connector
     version_range: ">=2.0,<3"
 config_schema:
+  private_inbox: {type: bool, default: false, description: "Allow generic encrypted Android reminders from talaria-cli"}
   port: {type: int, default: 8377, description: "Loopback port of the relay"}
   allow_http_endpoints: {type: bool, default: false, description: "Also send to http:// endpoints (a self-hosted ntfy without TLS)"}
