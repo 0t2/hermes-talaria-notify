@@ -68,10 +68,21 @@ def _names(agent: str, device_id: str | None = None) -> None:
 def status(agent: str):
     """What the app needs to pair, and how the last pushes went. Never an endpoint or a key."""
     _names(agent)
+    try:
+        before = store.revision()
+    except store.Unreadable:
+        before = None
     relay = cli.ask_relay()
     relay_ok = bool(relay) and relay.get("name") == settings.NAME
     last = ((relay or {}).get("last") or {}).get(agent, {}) if relay_ok else {}
     registered, registrations = _registered(agent)
+    if last:
+        # Do not attach the previous device's result if the file changed during the request.
+        try:
+            if before != store.revision():
+                last = {}
+        except store.Unreadable:
+            last = {}
     return {
         "protocol": settings.PROTOCOL,
         "version": settings.VERSION,
@@ -131,11 +142,7 @@ def private_inbox(signal: dict = Body(...)):
         if len({(device, t["endpoint"], t["p256dh"], t["auth"]) for _, device, t in matches}) != 1:
             raise HTTPException(409, "conflicting registrations")
         for agent, device, target in matches:
-            if not delivery.wanted(target, "private-inbox") or store.resting(target):
-                continue
-            # Recheck the registration just before delivery, including any quiet period.
-            current = store.devices(agent).get(device)
-            if current == target:
+            if delivery.wanted(target, "private-inbox") and store.can_send(agent, device, target):
                 result = delivery.send(target, b"talaria.inbox.v1." + signal["kid"].encode("ascii"))
                 return {"sent": result.ok}
         return {"sent": False}
@@ -159,8 +166,7 @@ def test_device(agent: str, device_id: str):
     body = json.dumps({"kind": "test", "title": "Talaria", "body": "Test notification",
                        "talaria": {"test": True, "sent_at": int(time.time())}}).encode()
     result = delivery.send(target, body)
-    if result.gone:
-        store.remove(agent, device_id, endpoint=target["endpoint"])
-    elif result.ok:
-        store.note(agent, device_id, target["endpoint"], True)  # a device that kept failing is back
-    return {"sent": result.ok, "reason": result.reason, "host": store.host_of(target), "removed": result.gone}
+    removed = False
+    if result.gone or result.ok:
+        removed = store.note(agent, device_id, target["endpoint"], result.ok, target=target, gone=result.gone)
+    return {"sent": result.ok, "reason": result.reason, "host": store.host_of(target), "removed": removed}

@@ -197,14 +197,19 @@ class _Https(_Watched, urllib.request.HTTPSHandler):
     pass
 
 
-def fit(body: bytes) -> bytes:
-    """`body` as it is when it fits one push message; otherwise a note that says only that
-    something of this kind was left out. Nothing else of the message is read."""
-    if len(body) <= webpush.MAX_PLAINTEXT_BYTES:
-        return body
+def prepare(body: bytes) -> tuple[str | None, bytes]:
+    """Read the original kind for filtering, even when it is too long to go in a trimmed push.
+    First attempts and retries share the same plaintext, encrypted afresh for each send."""
     kind = kind_of(body)
+    if len(body) <= webpush.MAX_PLAINTEXT_BYTES:
+        return kind, body
     small = {"kind": kind, "trimmed": True} if kind is not None and len(kind) <= 64 else {"trimmed": True}
-    return json.dumps(small, separators=(",", ":")).encode()
+    return kind, json.dumps(small, separators=(",", ":")).encode()
+
+
+def fit(body: bytes) -> bytes:
+    """A direct send can also start with a full notification. Prepared bodies already fit."""
+    return body if len(body) <= webpush.MAX_PLAINTEXT_BYTES else prepare(body)[1]
 
 
 def kind_of(body: bytes) -> str | None:
@@ -417,14 +422,28 @@ class Retrier:
                 return
 
     def _attempt(self, attempt: int, agent: str, device_id: str, target: dict, body: bytes) -> None:
+        # A waiting job can outlive the registration. Read it on the worker, outside the queue
+        # lock, and never redirect a notification to the device that took its place.
         try:
-            result = self._sender.send(target, body)
-        except Exception:  # `send` does not raise; should it ever, the count below must still hold
-            result = Result(False, "could not send")
+            eligible = store.can_send(agent, device_id, target)
+        except Exception as error:
+            log.warning("could not check a registration before retrying (%s)", type(error).__name__)
+            result = Result(False, "could not check the registration", counts=False)
+        else:
+            if eligible:
+                try:
+                    result = self._sender.send(target, body)
+                except Exception:  # A failed send must still free the slot.
+                    result = Result(False, "could not send")
+            else:
+                log.info("cancelled a retry for a removed, replaced or resting registration")
+                result = None
         with self._wake:
-            if self._stopped or result is None:
+            if self._stopped:
                 return
             self._waiting -= 1
+        if result is None:
+            return
         try:
             final = result.ok or not result.retry or not self.add(agent, device_id, target, body, attempt + 1)
             self._on_result(agent, device_id, target, result, final)

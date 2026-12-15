@@ -46,13 +46,21 @@ affect normal delivery counters or prevent manual retrieval through Hermes Files
 }
 ```
 
-`last` is the latest push to that device since the relay started, or `null`.
+`last` is the latest push to the current registration since the relay started, or `null`. A new `PUT` starts fresh even if the endpoint is the same. A result that arrives late cannot remove the replacement or change its failure count. If the registrations file changes during a status request, `last` may be `null` for that response.
+
+Only registered devices appear here. The relay also keeps the last push result for up to 32 recent automatic removals across all profiles for `doctor`. A device that registers again no longer shows its old result.
 
 `restart_needed` is true after an update until the dashboard or gateway restarts. `build` names the copy of the plugin's code that answers: Hermes installs the repository's HEAD, so two copies of one `version` can differ, and `restart_needed` compares both. An app has no use for `build` beyond showing it.
 
+During an upgrade, a dashboard still running the older routes can write registrations without an internal registration ID. The updated relay compares the registration time, endpoint, push keys and notification kinds for these records. It excludes delivery history, so a push does not invalidate other attempts. If the older dashboard writes identical values for one agent and device within the same second, the relay cannot distinguish the two registrations. A late result or retry can still affect the replacement in that case. If `restart_needed` is true, restart the process serving the older routes before registering again. Existing registrations remain readable.
+
+Before the first attempt and each retry, the relay checks that the same registration is still in place. It skips the attempt if the registration is missing, has changed or cannot be read, or if the device has entered another quiet period. A successful test push on the same registration clears that quiet period and allows the queued attempt to proceed. The relay never redirects a queued notification to a replacement device. An attempt already in flight may still finish.
+
 `registrations` is `"ok"`, `"damaged"` or `"unreadable"`: what the plugin can do with its file of registrations. In the last two `devices` is empty though devices may have registered, and nothing is forwarded. A `PUT` mends a damaged file (the devices in the old one have to register again); an unreadable one has to be put right on the Hermes host.
 
-For each device, kept across restarts: `last_ok_at` is when a push last went through (written at most once an hour, `null` before the first), `failures` the number of notifications in a row that did not reach it, `failing_since` when that run began. `resting` is true while the plugin leaves the device out: after 5 failures in a row it is tried once every 15 minutes until a push goes through, and after 30 days of that the registration is removed. A `PUT` for the device, or a test that is sent, ends the run.
+The plugin keeps three fields across restarts. `last_ok_at` records the latest successful push (written at most once an hour, `null` before the first), `failures` counts consecutive failed notifications, and `failing_since` records when that run began.
+
+After 5 consecutive failures, `resting` is true for 15 minutes after each failure. The next notification after that interval tries the device once. While that attempt is queued or running, other notifications skip the device. A successful push, a successful test or a `PUT` for the device ends the run. After 30 days of failures the plugin removes the registration.
 
 A push blocked by `allow_http_endpoints` or by an encryption error is reported in `last` without advancing the device's failure count or removing its registration.
 

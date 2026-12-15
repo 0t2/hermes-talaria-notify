@@ -27,6 +27,7 @@ import socket
 import sys
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -40,6 +41,8 @@ REQUEST_TIMEOUT_SECONDS = 10     # for a caller to send its whole request, and f
 MAX_REQUESTS = 16                # handled at once; one more is answered 503
 SEND_WORKERS = 8                 # first attempts in flight, over all agents
 MAX_SENDS = 128                  # first attempts in flight or waiting for a worker
+MAX_REMOVED = 32                 # recent automatic removals for doctor, across all agents
+MAX_OUTCOMES = store.MAX_AGENTS * store.MAX_DEVICES + 32  # room for churn between status checks
 _BUSY_BODY = b'{"status":"failed","reason":"busy"}'
 _BUSY = (b"HTTP/1.0 503 Service Unavailable\r\nContent-Type: application/json\r\n"
          b"Content-Length: %d\r\n\r\n%s" % (len(_BUSY_BODY), _BUSY_BODY))
@@ -67,10 +70,13 @@ def _a_stranger_holds_the_port() -> bool:
 class Relay:
     def __init__(self) -> None:
         self.started_at = int(time.time())
-        self.last: dict[str, dict[str, dict]] = {}  # agent -> device id -> the latest outcome
+        # Replace whole records, never edit them. A snapshot may still reference an old record.
+        self._last: dict[tuple[str, str, int | bytes], dict] = {}
+        self._removed: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self.sent = 0
         self.failed = 0
         self._lock = threading.Lock()
+        self._probing: set[tuple[str, str]] = set()  # failing devices with a probe queued or running
         self._retrier = delivery.Retrier(self._note)
         self._sender = delivery.Sender()
         # One pool for every notification; its threads start with the first send.
@@ -83,24 +89,60 @@ class Relay:
 
     # -- outcomes ---------------------------------------------------------------------------
 
+    def _prune(self, outcomes: dict, removed: dict) -> bool:
+        """Drop results for old registrations, including deletions in another process.
+        Read after copying the maps, then drop only records that have not since changed."""
+        if not outcomes and not removed:
+            return True
+        try:
+            current = store.registrations(store.revision())
+        except Exception as error:
+            log.warning("could not check the registrations (%s)", type(error).__name__)
+            return False
+        stale = [key for key in outcomes if key[:2] not in current or current[key[:2]].identity != key[2]]
+        replaced = [key for key in removed if key in current]
+        if stale or replaced:
+            with self._lock:
+                for key in stale:
+                    if self._last.get(key) is outcomes.pop(key):
+                        del self._last[key]
+                for key in replaced:
+                    if self._removed.get(key) is removed.pop(key):
+                        del self._removed[key]
+        return True
+
     def _note(self, agent: str, device_id: str, target: dict, result: delivery.Result, final: bool) -> None:
         host, removed = store.host_of(target), False
         try:
-            if result.gone:
-                store.remove(agent, device_id, endpoint=target["endpoint"])
-                removed = True
-            elif result.ok or (final and result.counts):
-                removed = store.note(agent, device_id, target["endpoint"], result.ok)
+            if result.gone or result.ok or (final and result.counts):
+                removed = store.note(agent, device_id, target["endpoint"], result.ok, target=target, gone=result.gone)
         except Exception as error:
             log.warning("could not keep how a push ended (%s)", type(error).__name__)
+        key = (agent, device_id, store.registration_id(target))
+        outcome = {"at": int(time.time()), "ok": result.ok, "reason": result.reason, "host": host,
+                   "retrying": not final, "removed": removed}
+        full = None
         with self._lock:
             if result.ok:
                 self.sent += 1
             elif final:
                 self.failed += 1
-            self.last.setdefault(agent, {})[device_id] = {
-                "at": int(time.time()), "ok": result.ok, "reason": result.reason, "host": host,
-                "retrying": not final, "removed": removed}
+            if removed:
+                self._last.pop(key, None)
+                self._removed[key[:2]] = outcome
+                self._removed.move_to_end(key[:2])
+                if len(self._removed) > MAX_REMOVED:
+                    self._removed.popitem(last=False)
+            elif key in self._last or len(self._last) < MAX_OUTCOMES:
+                self._last[key] = outcome
+            else:
+                # A relay can go its entire lifetime without a status request.
+                full = self._last.copy()
+        if full and self._prune(full, {}):
+            with self._lock:
+                # Keep any newer result recorded while reading the file.
+                if len(self._last) < MAX_OUTCOMES:
+                    self._last.setdefault(key, outcome)
         if result.ok:
             log.info("sent to %s: %s", host, result.reason)
         else:
@@ -118,33 +160,40 @@ class Relay:
             return {"status": "failed", "reason": "registrations unreadable", "devices": 0}
         if not targets:
             return {"status": "failed", "reason": "no device is registered for this agent", "devices": 0}
-        kind = delivery.kind_of(body)
+        kind, body = delivery.prepare(body)
         targets = {device_id: target for device_id, target in targets.items() if delivery.wanted(target, kind)}
         if not targets:
             return {"status": "skipped", "reason": "no device wants this kind", "devices": 0}
-        # A device that keeps failing is tried once in a while, not for every notification.
-        outcomes = ["failed" for target in targets.values() if store.resting(target)]
-        if len(outcomes) == len(targets):
-            return {"status": "failed", "reason": "every device failed too often and is tried again later",
-                    "devices": len(targets), "sent": 0}
 
-        def first(device_id: str, target: dict) -> str:
+        def release(probe: tuple[str, str] | None) -> None:
+            if probe is not None:
+                with self._lock:
+                    self._probing.remove(probe)
+            self._room.release()
+
+        def first(device_id: str, target: dict, probe: tuple[str, str] | None) -> str:
             try:
+                try:
+                    if not store.can_send(agent, device_id, target):
+                        return "failed"
+                except Exception as error:
+                    log.warning("could not check the registration (%s)", type(error).__name__)
+                    return "failed"
                 result = self._sender.send(target, body)
                 if result is None:
                     return "failed"
-                retrying = (not result.ok and result.retry and not store.failing(target)
+                retrying = (not result.ok and result.retry and probe is None
                             and self._retrier.add(agent, device_id, target, body))
                 self._note(agent, device_id, target, result, final=not retrying)
                 return "sent" if result.ok else "retrying" if retrying else "failed"
             finally:
-                self._room.release()
+                release(probe)
 
-        def cancelled(attempt) -> None:
+        def cancelled(attempt, probe) -> None:
             if attempt.cancelled():
-                self._room.release()
+                release(probe)
 
-        attempts = []
+        attempts, outcomes = [], []
         for device_id, target in targets.items():
             if store.resting(target):
                 continue
@@ -153,13 +202,25 @@ class Relay:
                            delivery.Result(False, "too many sends are waiting", counts=False), final=True)
                 outcomes.append("failed")
                 continue
+            probe = (agent, device_id) if store.failing(target) else None
+            if probe is not None:
+                # Claim the probe before queueing it. Another notification can arrive before
+                # this one records its outcome and starts the next quiet period.
+                with self._lock:
+                    if probe in self._probing:
+                        self._room.release()
+                        continue
+                    self._probing.add(probe)
             try:
-                attempt = self._pool.submit(first, device_id, target)
-                attempt.add_done_callback(cancelled)
+                attempt = self._pool.submit(first, device_id, target, probe)
+                attempt.add_done_callback(lambda future, key=probe: cancelled(future, key))
                 attempts.append(attempt)
             except RuntimeError:  # this copy was told to stop
-                self._room.release()
+                release(probe)
                 outcomes.append("failed")
+        if not attempts and not outcomes:
+            return {"status": "failed", "reason": "every device failed too often and is tried again later",
+                    "devices": len(targets), "sent": 0}
         # An attempt that is still running when the wait ends goes on and is noted when it ends;
         # the answer counts it as failed, and keeps what the others achieved.
         done, late = wait(attempts, timeout=FIRST_ATTEMPT_WAIT_SECONDS)
@@ -189,9 +250,17 @@ class Relay:
 
     def status(self) -> dict:
         with self._lock:
-            return dict(self.identity(), protocol=settings.PROTOCOL, pid=os.getpid(), started_at=self.started_at,
-                        sent=self.sent, failed=self.failed, waiting=self._retrier.waiting(),
-                        last=json.loads(json.dumps(self.last)))
+            sent, failed = self.sent, self.failed
+            outcomes, removed = self._last.copy(), self._removed.copy()
+        last = {}
+        if self._prune(outcomes, removed):
+            # All fields are scalars. Give the caller its own dictionaries at every level.
+            for (agent, device_id, _), record in outcomes.items():
+                last.setdefault(agent, {})[device_id] = record.copy()
+            for (agent, device_id), record in removed.items():
+                last.setdefault(agent, {})[device_id] = record.copy()
+        return dict(self.identity(), protocol=settings.PROTOCOL, pid=os.getpid(), started_at=self.started_at,
+                    sent=sent, failed=failed, waiting=self._retrier.waiting(), last=last)
 
     # -- the listener -----------------------------------------------------------------------
 
