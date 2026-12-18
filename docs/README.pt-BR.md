@@ -74,6 +74,8 @@ Executada em um terminal, a instalação termina com um menu com as duas configu
 
 Depois, no Talaria, em cada dispositivo: Configurações, Notificações, Notificações em tempo real. Com um dispositivo registrado, `hermes send -t push "test"` envia uma notificação pelo caminho inteiro sem chamar nenhum modelo.
 
+No Android, **Progresso em tempo real** vem desativado. Ative em cada dispositivo para receber em silêncio as atualizações de `/activity` do Hermes Mobile. Elas consomem a cota de notificações push. As versões anteriores do plugin continuam enviando as notificações habituais.
+
 Para atualizar: `hermes plugins update talaria-notify`. O Hermes 0.23.6 recarrega o plugin sozinho e avisa; se em vez disso ele pedir um reinício, execute `hermes gateway restart` (e reinicie o painel, se você roda um separadamente).
 
 Atualizar a partir de uma cópia instalada antes de o endereço do relay levar um token (veja [CHANGELOG.md](../CHANGELOG.md)) sempre exige esse reinício, do gateway e de um painel que rode separadamente: até lá, o Hermes continua entregando aos apps o endereço antigo, que o relay atualizado não atende mais. Depois do reinício, cada perfil precisa ser pareado de novo. O Talaria faz isso sozinho na próxima sincronização; abrir o app, ou desativar e reativar as notificações em tempo real, faz isso na hora. Até que um dispositivo tenha feito isso, as notificações chegam pela verificação do próprio app, com alguns minutos de atraso.

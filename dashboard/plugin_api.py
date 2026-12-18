@@ -85,6 +85,7 @@ def status(agent: str):
             last = {}
     return {
         "protocol": settings.PROTOCOL,
+        "activity": True,
         "version": settings.VERSION,
         "build": settings.BUILD,
         "relay": {"listening": relay_ok, "version": relay.get("version") if relay_ok else None,

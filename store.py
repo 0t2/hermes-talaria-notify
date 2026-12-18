@@ -117,6 +117,8 @@ def check_target(target: object, *, allow_http: bool, relay_port: int | None = N
     if public[0] != 4 or not _on_curve(public):
         raise TargetError("p256dh is not a public key")
     checked = {"endpoint": endpoint, "p256dh": p256dh.rstrip("="), "auth": auth.rstrip("=")}
+    if target.get("activity") is True:
+        checked["activity"] = True
     kinds = target.get("kinds")
     if kinds is not None:
         if (not isinstance(kinds, list) or len(kinds) > MAX_KINDS
@@ -310,7 +312,7 @@ def registration_id(target: dict) -> int | bytes:
     generation = target.get("registration")
     if type(generation) is int:
         return generation
-    fields = ("registered_at", "endpoint", "p256dh", "auth", "kinds")
+    fields = ("registered_at", "endpoint", "p256dh", "auth", "kinds", "activity")
     identity = [target.get(field) for field in fields]
     return hashlib.sha256(json.dumps(identity).encode()).digest()
 

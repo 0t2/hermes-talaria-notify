@@ -74,6 +74,8 @@ Run in a terminal, the install ends with a menu of the plugin's two settings. Ch
 
 Then, in Talaria on each device: Settings, Notifications, Real-time notifications. Once a device is registered, `hermes send -t push "test"` sends a notification through the whole path without calling a model.
 
+On Android, **Live progress** is off by default. Turn it on per device to receive silent updates when Hermes Mobile sends `/activity`. They use your push quota. Older plugins still deliver regular notifications.
+
 To update: `hermes plugins update talaria-notify`. Hermes 0.23.6 reloads the plugin by itself and says so; if it asks for a restart instead, run `hermes gateway restart` (and restart the dashboard, if you run one separately).
 
 Updating from a copy installed before the relay's address carried a token (see [CHANGELOG.md](CHANGELOG.md)) always needs that restart, of the gateway and of a dashboard run separately: until then Hermes still hands the apps the old address, which the updated relay no longer answers. After the restart each profile has to be paired again. Talaria does that by itself the next time it syncs; opening the app, or turning real-time notifications off and on, does it at once. Until a device has done so, notifications arrive by the app's own check, a few minutes late.

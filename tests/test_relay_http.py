@@ -101,6 +101,30 @@ def port(monkeypatch):
         delattr(sys, relay_module._HOLDER)
 
 
+def test_activity_is_opt_in_and_separate_from_alerts(port):
+    server, device = PushServer(), Device()
+    try:
+        for suffix, enabled in (("0001", False), ("0002", True), ("0003", "yes")):
+            target = device.target(server.url("/up" + suffix))
+            target.update(activity=enabled, kinds=["reply"])
+            store.put("default", "phone-" + suffix, store.check_target(target, allow_http=True))
+        relay_module.start()
+        wait_listening(port)
+        url = paired("default")
+        body = b'{"v":1,"agents":[]}'
+        assert call(port, url + "/activity", body)[1]["sent"] == 1
+        path, headers, data = server.received[0]
+        assert path == "/up0002"
+        assert headers["ttl"] == "300" and headers["urgency"] == "low"
+        opened = device.open(data)
+        assert opened.startswith(b"talaria.activity.v1.") and opened.endswith(b"." + body)
+        assert call(port, url + "/notify", opened)[1]["status"] == "ignored"
+        assert call(port, url + "/activity", b"x" * webpush.MAX_PLAINTEXT_BYTES)[1]["status"] == "ignored"
+        assert len(server.received) == 1
+    finally:
+        server.close()
+
+
 def test_notify_reaches_the_device_and_other_paths_do_nothing(port):
     server, device = PushServer(), Device()
     store.put("default", "phone-0001", store.check_target(device.target(server.url("/upA")), allow_http=True))

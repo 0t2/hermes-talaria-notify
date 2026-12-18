@@ -32,6 +32,7 @@ affect normal delivery counters or prevent manual retrieval through Hermes Files
 ```json
 {
   "protocol": 1,
+  "activity": true,
   "version": "0.1.0",
   "build": "3f9c2ab41d07",
   "relay": {"listening": true, "version": "0.1.0", "build": "3f9c2ab41d07", "restart_needed": false},
@@ -79,6 +80,14 @@ Answers `{"devices": <count>, "relay_url": "…"}`. `400` names the rule that wa
 Among the rules: the endpoint is `https://` (or `http://` where `allow_http_endpoints` is true), it is ASCII (a host name with other letters in its `xn--` form), it is not the plugin's own relay, an agent holds at most 16 devices, and at most 64 agents hold devices. `p256dh` is the 65 bytes of an uncompressed P-256 public key and `auth` 16 bytes, each as base64url with or without its padding and with nothing else in the text: 87 and 22 characters unpadded. A key that is not a point on the curve is refused.
 
 `http://` endpoints are sent to only while `allow_http_endpoints` is true, whenever they registered.
+
+### Optional live progress
+
+A status response with `activity: true` advertises forwarding support. Check that the relay is listening and the builds agree before enabling it. This says nothing about how often the installed Hermes Mobile connector posts snapshots. Protocol 1 stays compatible with clients that omit the field.
+
+Include `"activity": true` in the device PUT to opt in. Omit it on replacement to opt out. This switch is independent of `kinds`. The authenticated loopback path ending in `/activity` forwards the original body after the ASCII prefix `talaria.activity.v1.<Unix seconds>.` inside Web Push encryption. Snapshots have low urgency and a 300-second TTL. They are never retried, trimmed or counted toward delivery failures. Oversized snapshots are skipped.
+
+Android accepts v1 snapshots, keeps the newest sequence per dashboard, profile and source in memory, and clears that source on an empty agent list or expiry. Progress does not open or complete a chat. Elapsed time for remote work starts at the connector’s reported start time. A local watch takes precedence and measures time since watching began.
 
 ### `DELETE agents/{agent}/devices/{device_id}`
 

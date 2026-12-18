@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from . import settings, store, webpush
 from .settings import NAME, VERSION
 
+ACTIVITY_PREFIX = b"talaria.activity.v1."
 TTL_SECONDS = 86400
 TIMEOUT_SECONDS = 10      # for one attempt, from its start to the push server's answer
 RETRY_DELAYS = (1, 2, 4)  # seconds from one failed attempt to the start of the next
@@ -243,9 +244,11 @@ def send(target: dict, body: bytes, *, attempt: _Attempt | None = None) -> Resul
         sealed = webpush.encrypt(fit(body), *store.keys_of(target))
     except Exception as error:
         return Result(False, f"could not encrypt ({type(error).__name__})", counts=False)
+    activity = body.startswith(ACTIVITY_PREFIX)
     request = urllib.request.Request(target["endpoint"], data=sealed, method="POST", headers={
         "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
-        "TTL": str(TTL_SECONDS), "Urgency": "high", "User-Agent": USER_AGENT})
+        "TTL": "300" if activity else str(TTL_SECONDS), "Urgency": "low" if activity else "high",
+        "User-Agent": USER_AGENT})
     watch = threading.Timer(attempt.deadline - time.monotonic(), attempt.abort)
     watch.daemon = True
     watch.start()
