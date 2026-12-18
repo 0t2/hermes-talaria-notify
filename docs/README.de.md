@@ -74,6 +74,8 @@ Im Terminal ausgeführt, endet die Installation mit einem Menü der beiden Einst
 
 Danach in Talaria auf jedem Gerät: Einstellungen, Benachrichtigungen, Echtzeit-Benachrichtigungen. Sobald ein Gerät registriert ist, schickt `hermes send -t push "test"` eine Benachrichtigung über den gesamten Weg, ohne ein Modell aufzurufen.
 
+Auf Android ist **Live-Fortschritt** standardmäßig aus. Aktiviere ihn pro Gerät, um die `/activity`-Updates von Hermes Mobile lautlos zu empfangen. Sie zählen zum Push-Kontingent. Ältere Plugins senden weiterhin die üblichen Benachrichtigungen.
+
 Zum Aktualisieren: `hermes plugins update talaria-notify`. Hermes 0.23.6 lädt das Plugin selbst neu und meldet das; wird stattdessen ein Neustart verlangt, führen Sie `hermes gateway restart` aus (und starten Sie das Dashboard neu, falls Sie eines getrennt betreiben).
 
 Ein Update von einer Kopie, die installiert wurde, bevor die Adresse des Relays ein Token enthielt (siehe [CHANGELOG.md](../CHANGELOG.md)), braucht diesen Neustart immer, für das Gateway und für ein getrennt betriebenes Dashboard: Bis dahin gibt Hermes den Apps noch die alte Adresse, auf die das aktualisierte Relay nicht mehr antwortet. Nach dem Neustart muss jedes Profil neu gekoppelt werden. Talaria erledigt das bei der nächsten Synchronisierung von selbst; das Öffnen der App oder das Aus- und Wiedereinschalten der Echtzeit-Benachrichtigungen erledigt es sofort. Bis ein Gerät das getan hat, kommen Benachrichtigungen über die eigene Prüfung der App, einige Minuten später.

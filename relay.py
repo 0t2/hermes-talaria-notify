@@ -149,7 +149,7 @@ class Relay:
             log.warning("%s to %s: %s%s", "retrying" if not final else "failed", host, result.reason,
                         " (registration removed)" if removed else "")
 
-    def deliver(self, agent: str, body: bytes) -> dict:
+    def deliver(self, agent: str, body: bytes, *, activity: bool = False) -> dict:
         """Send `body` to every device of `agent`: one attempt each now, further ones in the background."""
         try:
             targets = store.devices(agent)
@@ -158,10 +158,19 @@ class Relay:
             log.warning("could not read the registrations: %s",
                         error if isinstance(error, store.Unreadable) else type(error).__name__)
             return {"status": "failed", "reason": "registrations unreadable", "devices": 0}
-        if not targets:
+        if activity:
+            targets = {key: target for key, target in targets.items() if target.get("activity") is True}
+            body = delivery.ACTIVITY_PREFIX + str(int(time.time())).encode("ascii") + b"." + body
+            # A partial snapshot could incorrectly clear other active sessions.
+            if not targets or len(body) > delivery.webpush.MAX_PLAINTEXT_BYTES:
+                return {"status": "ignored"}
+        elif body.startswith(delivery.ACTIVITY_PREFIX):
+            return {"status": "ignored"}
+        elif not targets:
             return {"status": "failed", "reason": "no device is registered for this agent", "devices": 0}
-        kind, body = delivery.prepare(body)
-        targets = {device_id: target for device_id, target in targets.items() if delivery.wanted(target, kind)}
+        else:
+            kind, body = delivery.prepare(body)
+            targets = {device_id: target for device_id, target in targets.items() if delivery.wanted(target, kind)}
         if not targets:
             return {"status": "skipped", "reason": "no device wants this kind", "devices": 0}
 
@@ -180,6 +189,9 @@ class Relay:
                     log.warning("could not check the registration (%s)", type(error).__name__)
                     return "failed"
                 result = self._sender.send(target, body)
+                # Snapshots supersede one another. Never retry or count them as notification failures.
+                if activity:
+                    return "sent" if result and result.ok else "failed"
                 if result is None:
                     return "failed"
                 retrying = (not result.ok and result.retry and probe is None
@@ -195,11 +207,12 @@ class Relay:
 
         attempts, outcomes = [], []
         for device_id, target in targets.items():
-            if store.resting(target):
+            if store.resting(target) or (activity and store.failing(target)):
                 continue
             if not self._room.acquire(blocking=False):
-                self._note(agent, device_id, target,
-                           delivery.Result(False, "too many sends are waiting", counts=False), final=True)
+                if not activity:
+                    self._note(agent, device_id, target,
+                               delivery.Result(False, "too many sends are waiting", counts=False), final=True)
                 outcomes.append("failed")
                 continue
             probe = (agent, device_id) if store.failing(target) else None
@@ -410,8 +423,9 @@ class Relay:
                 if (len(parts) != 4 or parts[0] != "p" or not settings.AGENT_RE.fullmatch(parts[1])
                         or not relay.knows(parts[2])):
                     self._answer(404, {"status": "not_found"})
+                elif parts[3] == "activity":
+                    self._answer(200, relay.deliver(parts[1], body, activity=True))
                 elif parts[3] != "notify":
-                    # Live Activity snapshots and device wakes: nothing on Android reads them.
                     self._answer(200, {"status": "ignored"})
                 else:
                     # Always 200: the Hermes Mobile plugin logs a body that says "failed".

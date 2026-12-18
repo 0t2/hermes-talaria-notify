@@ -74,6 +74,8 @@ hermes talaria-notify doctor
 
 然后在每台设备的 Talaria 中：“设置”→“通知”→“实时通知”。设备注册之后，`hermes send -t push "test"` 会发送一条走完整条链路的通知，不调用模型。
 
+Android 的“实时进度”默认关闭。可在每台设备上单独开启，静默接收 Hermes Mobile 的 `/activity` 更新。这些更新会消耗推送配额。旧版插件仍可发送常规通知。
+
 更新：`hermes plugins update talaria-notify`。Hermes 0.23.6 会自行重新加载插件并给出提示；如果它转而要求重启，就运行 `hermes gateway restart`（单独运行的控制台也要重启）。
 
 如果之前安装的是中继地址还不带令牌的版本（见 [CHANGELOG.md](../CHANGELOG.md)），更新后一定要重启 gateway，单独运行的控制台也要重启：在此之前，Hermes 交给各个应用的仍是旧地址，而更新后的中继已经不再响应这个地址。重启之后，每个配置文件都需要重新配对。Talaria 会在下次同步时自行完成；打开应用，或者把实时通知关掉再打开，则会立即完成。在设备完成配对之前，通知靠应用自己的检查送达，会晚几分钟。

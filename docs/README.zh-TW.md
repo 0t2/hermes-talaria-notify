@@ -74,6 +74,8 @@ Hermes 直接裝在主機上或跑在 Docker 容器裡，都是同樣這兩個�
 
 接著在每台裝置的 Talaria 裡：「設定」→「通知」→「即時通知」。裝置註冊之後，`hermes send -t push "test"` 會送出一則通知走完整條路徑，不會呼叫模型。
 
+Android 的「即時進度」預設關閉。每台裝置可分別開啟，靜默接收 Hermes Mobile 的 `/activity` 更新。這些更新會消耗推播額度。舊版外掛仍可傳送一般通知。
+
 要更新：`hermes plugins update talaria-notify`。Hermes 0.23.6 會自己重新載入外掛並告訴你；如果它改成要求重新啟動，就執行 `hermes gateway restart`（dashboard 如果是另外跑的，也要重新啟動）。
 
 如果原本裝的是中繼位址還沒帶 token 的版本（見 [CHANGELOG.md](../CHANGELOG.md)），更新後一定要重新啟動閘道，另外跑的 dashboard 也要：在那之前，Hermes 交給各個 App 的仍然是舊位址，而更新後的中繼已經不回應那個位址。重新啟動之後，每個設定檔都要重新配對。Talaria 下次同步時會自己做；打開 App，或把即時通知關掉再打開，則會馬上做。在裝置完成配對之前，通知靠 App 自己的檢查送達，會晚幾分鐘。

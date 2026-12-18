@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Forward Hermes Mobile activity snapshots to devices that opt in, with short-lived, low-priority delivery.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added
