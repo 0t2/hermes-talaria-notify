@@ -59,9 +59,9 @@
 
 **TL;DR**：在 Hermes 主機上執行兩個指令，再到 App 裡打開一個開關。
 
-Talaria Notify 支援 Hermes 0.23.6 和 1.0.0，並在這兩個版本上測試。它需要啟用 Hermes Mobile 外掛（`hermes-mobile-app-connector`）。只要下載得到，Hermes 預設就會安裝並啟用它。
+Talaria Notify 需要 Hermes 1.0.0 以上。它需要啟用 Hermes Mobile 外掛（`hermes-mobile-app-connector`）。只要下載得到，Hermes 預設就會安裝並啟用它。
 
-Hermes 0.23.6 是從線上的外掛目錄取得這個 connector 的條目，所以全新的離線安裝不會有 connector。Hermes 1.0.0 把這個條目放進了內建的目錄，但全新安裝時仍然需要下載外掛本身。
+Hermes 1.0.0 把這個條目放進了內建的目錄，但全新安裝時仍然需要下載外掛本身。
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Hermes 直接裝在主機上或跑在 Docker 容器裡，都是同樣這兩個�
 
 Android 的「即時進度」預設關閉。每台裝置可分別開啟，靜默接收 Hermes Mobile 的 `/activity` 更新。這些更新會消耗推播額度。舊版外掛仍可傳送一般通知。
 
-要更新：`hermes plugins update talaria-notify`。Hermes 0.23.6 會自己重新載入外掛並告訴你；如果它改成要求重新啟動，就執行 `hermes gateway restart`（dashboard 如果是另外跑的，也要重新啟動）。
+要更新：`hermes plugins update talaria-notify`。如果 Hermes 要求重新啟動，就執行 `hermes gateway restart`（dashboard 如果是另外跑的，也要重新啟動）。
 
 如果原本裝的是中繼位址還沒帶 token 的版本（見 [CHANGELOG.md](../CHANGELOG.md)），更新後一定要重新啟動閘道，另外跑的 dashboard 也要：在那之前，Hermes 交給各個 App 的仍然是舊位址，而更新後的中繼已經不回應那個位址。重新啟動之後，每個設定檔都要重新配對。Talaria 下次同步時會自己做；打開 App，或把即時通知關掉再打開，則會馬上做。在裝置完成配對之前，通知靠 App 自己的檢查送達，會晚幾分鐘。
 
@@ -92,7 +92,7 @@ https://github.com/0t2/hermes-talaria-notify 的 README，再依照下面的步�
 凡是會更動這台機器上 Hermes 以外的東西，都要先問我。
 
 1. 檢查下列項目，並告訴我結果：
-   - 你的 Hermes 版本（外掛在 0.23.6 和 1.0.0 上測試過），以及
+   - 你的 Hermes 版本（外掛在 1.0.0 上測試過），以及
      `hermes-mobile-app-connector` 外掛有沒有啟用；
    - 你是直接跑在主機上，還是在 Docker 容器裡；
    - 這台機器有沒有 Tailscale（`tailscale status`）和 Docker（`docker version`）；
@@ -267,7 +267,7 @@ curl https://<machine>.<tailnet>.ts.net:8447/v1/health    # {"healthy":true,...}
 python -m pytest --no-skips    # 需要 pytest、cryptography、fastapi 和 httpx；少了後兩個，路由測試會被略過
 ```
 
-每個 pull request 都會在 GitHub 上執行同樣的測試（`.github/workflows/test.yml`）。開 PR 修改程式碼之前，先跑 pytest，並在 Hermes 0.23.6 和 1.0.0 上測試。在每個版本上安裝外掛、執行 `hermes talaria-notify doctor`，再用 `hermes send -t push "test"` 送一則測試通知到一台註冊在本機推播伺服器上的裝置。
+每個 pull request 都會在 GitHub 上執行同樣的測試（`.github/workflows/test.yml`）。開 PR 修改程式碼之前，先跑 pytest，並在 Hermes 1.0.0 上測試。安裝外掛、執行 `hermes talaria-notify doctor`，再用 `hermes send -t push "test"` 送一則測試通知到一台註冊在本機推播伺服器上的裝置。
 
 修改程式碼時哪些事必須維持不變，見 [AGENTS.md](../AGENTS.md)。
 

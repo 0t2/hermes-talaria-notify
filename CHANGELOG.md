@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Require Hermes 1.0.0 or later.
+
 ### Added
 
 - Forward Hermes Mobile activity snapshots to devices that opt in, with short-lived, low-priority delivery.

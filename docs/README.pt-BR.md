@@ -59,9 +59,9 @@ Duas formas de transportar o push:
 
 **TL;DR:** dois comandos na máquina do Hermes e depois um interruptor no app.
 
-O Talaria Notify é compatível com o Hermes 0.23.6 e 1.0.0 e é testado nas duas versões. Ele precisa do plugin Hermes Mobile (`hermes-mobile-app-connector`) ativado. O Hermes o instala e ativa por padrão quando consegue baixá-lo.
+O Talaria Notify requer o Hermes 1.0.0 ou posterior. Ele precisa do plugin Hermes Mobile (`hermes-mobile-app-connector`) ativado. O Hermes o instala e ativa por padrão quando consegue baixá-lo.
 
-O Hermes 0.23.6 obtém a entrada do conector no catálogo de plugins on-line, então uma instalação nova e off-line fica sem conector. O Hermes 1.0.0 inclui a entrada no catálogo que vem embutido, mas em uma instalação nova ainda precisa baixar o plugin em si.
+Hermes 1.0.0 inclui a entrada no catálogo que vem embutido, mas em uma instalação nova ainda precisa baixar o plugin em si.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Depois, no Talaria, em cada dispositivo: Configurações, Notificações, Notifi
 
 No Android, **Progresso em tempo real** vem desativado. Ative em cada dispositivo para receber em silêncio as atualizações de `/activity` do Hermes Mobile. Elas consomem a cota de notificações push. As versões anteriores do plugin continuam enviando as notificações habituais.
 
-Para atualizar: `hermes plugins update talaria-notify`. O Hermes 0.23.6 recarrega o plugin sozinho e avisa; se em vez disso ele pedir um reinício, execute `hermes gateway restart` (e reinicie o painel, se você roda um separadamente).
+Para atualizar: `hermes plugins update talaria-notify`. Se o Hermes pedir um reinício, execute `hermes gateway restart` (e reinicie o painel, se você roda um separadamente).
 
 Atualizar a partir de uma cópia instalada antes de o endereço do relay levar um token (veja [CHANGELOG.md](../CHANGELOG.md)) sempre exige esse reinício, do gateway e de um painel que rode separadamente: até lá, o Hermes continua entregando aos apps o endereço antigo, que o relay atualizado não atende mais. Depois do reinício, cada perfil precisa ser pareado de novo. O Talaria faz isso sozinho na próxima sincronização; abrir o app, ou desativar e reativar as notificações em tempo real, faz isso na hora. Até que um dispositivo tenha feito isso, as notificações chegam pela verificação do próprio app, com alguns minutos de atraso.
 
@@ -92,7 +92,7 @@ em https://github.com/0t2/hermes-talaria-notify e depois siga os passos abaixo.
 Pergunte a mim antes de qualquer coisa que altere esta máquina fora do Hermes.
 
 1. Verifique, e me diga o que encontrou:
-   - a sua versão do Hermes (o plugin é testado na 0.23.6 e na 1.0.0) e se o plugin
+   - a sua versão do Hermes (o plugin é testado na 1.0.0) e se o plugin
      `hermes-mobile-app-connector` está ativado;
    - se você roda no host ou dentro de um contêiner Docker;
    - se esta máquina tem Tailscale (`tailscale status`) e Docker (`docker version`);
@@ -271,7 +271,7 @@ Antes de construir em cima disso:
 python -m pytest --no-skips    # precisa de pytest, cryptography, fastapi e httpx; sem os dois últimos, os testes de rotas são pulados
 ```
 
-Todo pull request executa o mesmo no GitHub (`.github/workflows/test.yml`). Antes de abrir um PR com uma mudança de código, execute o pytest e teste no Hermes 0.23.6 e 1.0.0. Em cada versão, instale o plugin, execute `hermes talaria-notify doctor` e envie uma notificação de teste a um dispositivo registrado em um servidor de push local com `hermes send -t push "test"`.
+Todo pull request executa o mesmo no GitHub (`.github/workflows/test.yml`). Antes de abrir um PR com uma mudança de código, execute o pytest e teste no Hermes 1.0.0. Instale o plugin, execute `hermes talaria-notify doctor` e envie uma notificação de teste a um dispositivo registrado em um servidor de push local com `hermes send -t push "test"`.
 
 Veja em [AGENTS.md](../AGENTS.md) o que precisa continuar valendo quando o código muda.
 
