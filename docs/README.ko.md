@@ -59,9 +59,9 @@ Talaria는 이 플러그인 없이도 작동합니다. 완료된 예약 작업 �
 
 **TL;DR:** Hermes 컴퓨터에서 명령 두 개, 그다음 앱에서 스위치 하나.
 
-Talaria Notify는 Hermes 0.23.6과 1.0.0을 지원하며 두 버전에서 모두 테스트합니다. Hermes Mobile 플러그인(`hermes-mobile-app-connector`)이 활성화되어 있어야 합니다. Hermes는 이 플러그인을 내려받을 수 있으면 기본으로 설치하고 활성화합니다.
+Talaria Notify를 사용하려면 Hermes 1.0.0 이상이 필요합니다. Hermes Mobile 플러그인(`hermes-mobile-app-connector`)이 활성화되어 있어야 합니다. Hermes는 이 플러그인을 내려받을 수 있으면 기본으로 설치하고 활성화합니다.
 
-Hermes 0.23.6은 커넥터 항목을 온라인 플러그인 카탈로그에서 가져오므로, 오프라인에서 새로 설치하면 커넥터가 없습니다. Hermes 1.0.0은 내장 카탈로그에 이 항목이 들어 있지만, 새로 설치한 경우 플러그인 자체는 여전히 내려받아야 합니다.
+Hermes 1.0.0은 내장 카탈로그에 이 항목이 들어 있지만, 새로 설치한 경우 플러그인 자체는 여전히 내려받아야 합니다.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ hermes talaria-notify doctor
 
 Android의 **실시간 진행 상황**은 기본적으로 꺼져 있습니다. 기기별로 켜면 Hermes Mobile의 `/activity` 업데이트를 소리 없이 받습니다. 이 업데이트는 푸시 한도를 사용합니다. 이전 플러그인에서도 일반 알림은 계속 전달됩니다.
 
-업데이트하려면 `hermes plugins update talaria-notify`를 실행하세요. Hermes 0.23.6은 플러그인을 스스로 다시 불러오고 그렇게 했다고 알려 줍니다. 그 대신 재시작을 요구하면 `hermes gateway restart`를 실행하세요(대시보드를 따로 실행하고 있다면 대시보드도 재시작하세요).
+업데이트하려면 `hermes plugins update talaria-notify`를 실행하세요. 재시작을 요구하면 `hermes gateway restart`를 실행하세요(대시보드를 따로 실행하고 있다면 대시보드도 재시작하세요).
 
 릴레이 주소에 토큰이 들어가기 전에 설치한 사본([CHANGELOG.md](../CHANGELOG.md) 참고)에서 업데이트할 때는 이 재시작이 항상 필요합니다. 게이트웨이도, 따로 실행 중인 대시보드도 재시작해야 합니다. 그때까지 Hermes는 앱에 예전 주소를 계속 건네는데, 업데이트된 릴레이는 그 주소에 더 이상 응답하지 않습니다. 재시작한 뒤에는 프로필마다 다시 페어링해야 합니다. Talaria는 다음에 동기화할 때 스스로 페어링하며, 앱을 열거나 실시간 알림을 껐다 켜면 바로 페어링됩니다. 기기가 다시 페어링하기 전까지 알림은 앱 자체 확인을 통해 몇 분 늦게 도착합니다.
 
@@ -92,7 +92,7 @@ https://github.com/0t2/hermes-talaria-notify 의 README를 읽고, 아래 단계
 진행하세요. Hermes 밖에서 이 컴퓨터를 바꾸는 일은 하기 전에 저에게 물어보세요.
 
 1. 다음을 확인하고, 확인한 내용을 알려 주세요:
-   - Hermes 버전(플러그인은 0.23.6과 1.0.0에서 테스트됩니다), 그리고
+   - Hermes 버전(플러그인은 1.0.0에서 테스트됩니다), 그리고
      `hermes-mobile-app-connector` 플러그인이 활성화되어 있는지;
    - 호스트에서 실행 중인지, Docker 컨테이너 안에서 실행 중인지;
    - 이 컴퓨터에 Tailscale(`tailscale status`)과 Docker(`docker version`)가 있는지;
@@ -269,7 +269,7 @@ Tailscale에 연결된 휴대폰에서:
 python -m pytest --no-skips    # pytest, cryptography, fastapi, httpx가 필요합니다. 뒤의 둘이 없으면 경로 테스트를 건너뜁니다
 ```
 
-모든 풀 리퀘스트는 GitHub에서 같은 테스트를 실행합니다(`.github/workflows/test.yml`). 코드 변경이 있는 PR을 열기 전에 pytest를 실행하고 Hermes 0.23.6과 1.0.0에서 테스트하세요. 버전마다 플러그인을 설치하고, `hermes talaria-notify doctor`를 실행하고, 로컬 푸시 서버에 등록된 기기로 `hermes send -t push "test"`를 써서 테스트 알림을 하나 보내세요.
+모든 풀 리퀘스트는 GitHub에서 같은 테스트를 실행합니다(`.github/workflows/test.yml`). 코드 변경이 있는 PR을 열기 전에 pytest를 실행하고 Hermes 1.0.0에서 테스트하세요. 플러그인을 설치하고, `hermes talaria-notify doctor`를 실행하고, 로컬 푸시 서버에 등록된 기기로 `hermes send -t push "test"`를 써서 테스트 알림을 하나 보내세요.
 
 코드를 바꿀 때 반드시 지켜져야 하는 것은 [AGENTS.md](../AGENTS.md)를 참고하세요.
 

@@ -59,9 +59,9 @@ Due modi per trasportare il push:
 
 **TL;DR:** due comandi sulla macchina di Hermes, poi un interruttore nell’app.
 
-Talaria Notify supporta Hermes 0.23.6 e 1.0.0 ed è testato con entrambe le versioni. Richiede che il plugin Hermes Mobile (`hermes-mobile-app-connector`) sia attivo. Hermes lo installa e lo attiva per impostazione predefinita, quando riesce a scaricarlo.
+Talaria Notify richiede Hermes 1.0.0 o versioni successive. Richiede che il plugin Hermes Mobile (`hermes-mobile-app-connector`) sia attivo. Hermes lo installa e lo attiva per impostazione predefinita, quando riesce a scaricarlo.
 
-Hermes 0.23.6 prende la voce del connettore dal catalogo online dei plugin, quindi una nuova installazione offline non ha il connettore. Hermes 1.0.0 include la voce nel suo catalogo integrato ma, in una nuova installazione, deve comunque scaricare il plugin vero e proprio.
+Hermes 1.0.0 include la voce nel suo catalogo integrato ma, in una nuova installazione, deve comunque scaricare il plugin vero e proprio.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Poi, in Talaria su ogni dispositivo: Impostazioni, Notifiche, Notifiche in tempo
 
 Su Android, **Avanzamento in tempo reale** è disattivato per impostazione predefinita. Attivalo sui singoli dispositivi per ricevere in silenzio gli aggiornamenti `/activity` di Hermes Mobile. Consumano la quota di notifiche push. Le versioni precedenti del plugin continuano a inviare le normali notifiche.
 
-Per aggiornare: `hermes plugins update talaria-notify`. Hermes 0.23.6 ricarica il plugin da solo e lo comunica; se invece chiede un riavvio, esegui `hermes gateway restart` (e riavvia la dashboard, se ne esegui una separatamente).
+Per aggiornare: `hermes plugins update talaria-notify`. Se Hermes chiede un riavvio, esegui `hermes gateway restart` (e riavvia la dashboard, se ne esegui una separatamente).
 
 L’aggiornamento da una copia installata prima che l’indirizzo del relay includesse un token (vedi [CHANGELOG.md](../CHANGELOG.md)) richiede sempre quel riavvio, del gateway e di una dashboard eseguita separatamente: fino ad allora Hermes continua a dare alle app il vecchio indirizzo, a cui il relay aggiornato non risponde più. Dopo il riavvio ogni profilo va abbinato di nuovo. Talaria lo fa da solo alla sincronizzazione successiva; aprire l’app, oppure disattivare e riattivare le notifiche in tempo reale, lo fa subito. Finché un dispositivo non l’ha fatto, le notifiche arrivano tramite il controllo dell’app stessa, con qualche minuto di ritardo.
 
@@ -93,7 +93,7 @@ Prima di fare qualsiasi cosa che modifichi questa macchina al di fuori di Hermes
 chiedimelo.
 
 1. Controlla, e dimmi che cosa hai trovato:
-   - la tua versione di Hermes (il plugin è testato con 0.23.6 e 1.0.0) e se il plugin
+   - la tua versione di Hermes (il plugin è testato con 1.0.0) e se il plugin
      `hermes-mobile-app-connector` è attivo;
    - se sei in esecuzione sull’host o dentro un container Docker;
    - se questa macchina ha Tailscale (`tailscale status`) e Docker (`docker version`);
@@ -273,7 +273,7 @@ Prima di costruirci sopra:
 python -m pytest --no-skips    # richiede pytest, cryptography, fastapi e httpx; senza gli ultimi due i test delle route vengono saltati
 ```
 
-Ogni pull request esegue lo stesso comando su GitHub (`.github/workflows/test.yml`). Prima di aprire una PR con una modifica al codice, esegui pytest e prova su Hermes 0.23.6 e 1.0.0. Su ciascuna versione installa il plugin, esegui `hermes talaria-notify doctor` e invia una notifica di prova con `hermes send -t push "test"` a un dispositivo registrato presso un server di push locale.
+Ogni pull request esegue lo stesso comando su GitHub (`.github/workflows/test.yml`). Prima di aprire una PR con una modifica al codice, esegui pytest e prova su Hermes 1.0.0. Installa il plugin, esegui `hermes talaria-notify doctor` e invia una notifica di prova con `hermes send -t push "test"` a un dispositivo registrato presso un server di push locale.
 
 Vedi [AGENTS.md](../AGENTS.md) per ciò che deve restare vero quando si modifica il codice.
 

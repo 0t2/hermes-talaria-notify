@@ -59,9 +59,9 @@ Deux façons d’acheminer le push :
 
 **TL;DR :** deux commandes sur la machine Hermes, puis un interrupteur dans l’app.
 
-Talaria Notify prend en charge Hermes 0.23.6 et 1.0.0 et est testé avec ces deux versions. Il lui faut l’extension Hermes Mobile (`hermes-mobile-app-connector`) activée. Hermes l’installe et l’active par défaut quand il peut la télécharger.
+Talaria Notify nécessite Hermes 1.0.0 ou une version ultérieure. Il lui faut l’extension Hermes Mobile (`hermes-mobile-app-connector`) activée. Hermes l’installe et l’active par défaut quand il peut la télécharger.
 
-Hermes 0.23.6 obtient l’entrée du connecteur depuis le catalogue d’extensions en ligne : une installation neuve hors ligne n’a donc pas de connecteur. Hermes 1.0.0 inclut cette entrée dans son catalogue intégré, mais doit tout de même télécharger l’extension elle-même lors d’une installation neuve.
+Hermes 1.0.0 inclut cette entrée dans son catalogue intégré, mais doit tout de même télécharger l’extension elle-même lors d’une installation neuve.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Ensuite, dans Talaria sur chaque appareil : Paramètres, Notifications, Notifica
 
 Sur Android, **Progression en direct** est désactivée par défaut. Activez-la sur chaque appareil pour recevoir en silence les mises à jour `/activity` de Hermes Mobile. Elles comptent dans votre quota de notifications. Les anciennes versions du plugin envoient toujours les notifications habituelles.
 
-Pour mettre à jour : `hermes plugins update talaria-notify`. Hermes 0.23.6 recharge l’extension de lui-même et le signale ; s’il demande plutôt un redémarrage, lancez `hermes gateway restart` (et redémarrez le tableau de bord, si vous en faites tourner un séparément).
+Pour mettre à jour : `hermes plugins update talaria-notify`. Si Hermes demande un redémarrage, lancez `hermes gateway restart` (et redémarrez le tableau de bord, si vous en faites tourner un séparément).
 
 La mise à jour depuis une copie installée avant que l’adresse du relais ne comporte un jeton (voir [CHANGELOG.md](../CHANGELOG.md)) exige toujours ce redémarrage, celui de la passerelle et celui d’un tableau de bord lancé séparément : d’ici là, Hermes donne encore aux apps l’ancienne adresse, à laquelle le relais mis à jour ne répond plus. Après le redémarrage, chaque profil doit être associé de nouveau. Talaria le fait de lui-même à sa prochaine synchronisation ; ouvrir l’app, ou désactiver puis réactiver les notifications en temps réel, le fait tout de suite. Tant qu’un appareil ne l’a pas fait, les notifications arrivent par la vérification de l’app elle-même, avec quelques minutes de retard.
 
@@ -93,7 +93,7 @@ ci-dessous. Demande-moi avant toute action qui modifie cette machine en dehors d
 Hermes.
 
 1. Vérifie, et dis-moi ce que tu as trouvé :
-   - ta version de Hermes (l’extension est testée avec 0.23.6 et 1.0.0) et si l’extension
+   - ta version de Hermes (l’extension est testée avec 1.0.0) et si l’extension
      `hermes-mobile-app-connector` est activée ;
    - si tu tournes sur l’hôte ou dans un conteneur Docker ;
    - si cette machine a Tailscale (`tailscale status`) et Docker (`docker version`) ;
@@ -274,7 +274,7 @@ Avant de bâtir dessus :
 python -m pytest --no-skips    # nécessite pytest, cryptography, fastapi et httpx ; sans les deux derniers, les tests des routes sont ignorés
 ```
 
-Chaque pull request lance la même chose sur GitHub (`.github/workflows/test.yml`). Avant d’ouvrir une PR avec une modification du code, lancez pytest et testez sur Hermes 0.23.6 et 1.0.0. Sur chaque version, installez l’extension, lancez `hermes talaria-notify doctor`, et envoyez une notification de test à un appareil enregistré auprès d’un serveur de push local avec `hermes send -t push "test"`.
+Chaque pull request lance la même chose sur GitHub (`.github/workflows/test.yml`). Avant d’ouvrir une PR avec une modification du code, lancez pytest et testez sur Hermes 1.0.0. Installez l’extension, lancez `hermes talaria-notify doctor`, et envoyez une notification de test à un appareil enregistré auprès d’un serveur de push local avec `hermes send -t push "test"`.
 
 Voir [AGENTS.md](../AGENTS.md) pour ce qui doit rester vrai quand on modifie le code.
 

@@ -59,9 +59,9 @@ Dos formas de transportar el push:
 
 **TL;DR:** dos comandos en el equipo de Hermes y luego un interruptor en la app.
 
-Talaria Notify es compatible con Hermes 0.23.6 y 1.0.0 y se prueba con ambas versiones. Necesita que el complemento Hermes Mobile (`hermes-mobile-app-connector`) esté activado. Hermes lo instala y lo activa de forma predeterminada cuando puede descargarlo.
+Talaria Notify requiere Hermes 1.0.0 o una versión posterior. Necesita que el complemento Hermes Mobile (`hermes-mobile-app-connector`) esté activado. Hermes lo instala y lo activa de forma predeterminada cuando puede descargarlo.
 
-Hermes 0.23.6 obtiene la entrada del conector del catálogo de complementos en línea, así que una instalación nueva sin conexión no tiene conector. Hermes 1.0.0 incluye la entrada en su catálogo integrado, pero en una instalación nueva sigue teniendo que descargar el complemento en sí.
+Hermes 1.0.0 incluye la entrada en su catálogo integrado, pero en una instalación nueva sigue teniendo que descargar el complemento en sí.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Después, en Talaria, en cada dispositivo: Ajustes, Notificaciones, Notificacion
 
 En Android, **Progreso en vivo** está desactivado por defecto. Actívalo en cada dispositivo para recibir en silencio las actualizaciones de `/activity` de Hermes Mobile. Consumen cuota de notificaciones push. Las versiones anteriores del complemento siguen enviando las notificaciones habituales.
 
-Para actualizar: `hermes plugins update talaria-notify`. Hermes 0.23.6 recarga el complemento por sí solo y lo indica; si en su lugar pide un reinicio, ejecuta `hermes gateway restart` (y reinicia el panel, si lo ejecutas por separado).
+Para actualizar: `hermes plugins update talaria-notify`. Si Hermes pide un reinicio, ejecuta `hermes gateway restart` (y reinicia el panel, si lo ejecutas por separado).
 
 Al actualizar desde una copia instalada antes de que la dirección del relé llevara un token (consulta [CHANGELOG.md](../CHANGELOG.md)), ese reinicio hace falta siempre, tanto de la pasarela como de un panel que se ejecute por separado: hasta entonces Hermes sigue dando a las apps la dirección antigua, a la que el relé actualizado ya no responde. Después del reinicio hay que volver a vincular cada perfil. Talaria lo hace por su cuenta la próxima vez que sincroniza; abrir la app, o desactivar y volver a activar las notificaciones en tiempo real, lo hace al momento. Hasta que un dispositivo lo haya hecho, las notificaciones llegan por la comprobación propia de la app, con unos minutos de retraso.
 
@@ -92,7 +92,7 @@ README de https://github.com/0t2/hermes-talaria-notify y luego sigue los pasos d
 Pregúntame antes de hacer cualquier cosa que cambie este equipo fuera de Hermes.
 
 1. Comprueba, y dime qué has encontrado:
-   - tu versión de Hermes (el complemento se prueba con 0.23.6 y 1.0.0) y si el
+   - tu versión de Hermes (el complemento se prueba con 1.0.0) y si el
      complemento `hermes-mobile-app-connector` está activado;
    - si te ejecutas en el host o dentro de un contenedor Docker;
    - si este equipo tiene Tailscale (`tailscale status`) y Docker (`docker version`);
@@ -271,7 +271,7 @@ Antes de construir sobre esto:
 python -m pytest --no-skips    # necesita pytest, cryptography, fastapi y httpx; sin los dos últimos se omiten las pruebas de rutas
 ```
 
-Cada pull request ejecuta lo mismo en GitHub (`.github/workflows/test.yml`). Antes de abrir un PR con un cambio de código, ejecuta pytest y prueba en Hermes 0.23.6 y 1.0.0. En cada versión, instala el complemento, ejecuta `hermes talaria-notify doctor` y envía una notificación de prueba a un dispositivo registrado en un servidor de push local con `hermes send -t push "test"`.
+Cada pull request ejecuta lo mismo en GitHub (`.github/workflows/test.yml`). Antes de abrir un PR con un cambio de código, ejecuta pytest y prueba en Hermes 1.0.0. Instala el complemento, ejecuta `hermes talaria-notify doctor` y envía una notificación de prueba a un dispositivo registrado en un servidor de push local con `hermes send -t push "test"`.
 
 Consulta [AGENTS.md](../AGENTS.md) para saber qué debe seguir cumpliéndose al cambiar el código.
 

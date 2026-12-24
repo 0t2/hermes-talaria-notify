@@ -59,9 +59,9 @@
 
 **TL;DR**：在 Hermes 主机上运行两条命令，再在应用里打开一个开关。
 
-Talaria Notify 支持 Hermes 0.23.6 和 1.0.0，并在这两个版本上测试。它需要启用 Hermes Mobile 插件（`hermes-mobile-app-connector`）。只要能下载到，Hermes 默认就会安装并启用它。
+Talaria Notify 需要 Hermes 1.0.0 或更高版本。它需要启用 Hermes Mobile 插件（`hermes-mobile-app-connector`）。只要能下载到，Hermes 默认就会安装并启用它。
 
-Hermes 0.23.6 从在线的插件目录获取这个 connector 的条目，因此全新的离线安装里没有 connector。Hermes 1.0.0 把这个条目收进了自带的目录，但全新安装时仍然需要下载插件本身。
+Hermes 1.0.0 把这个条目收进了自带的目录，但全新安装时仍然需要下载插件本身。
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ hermes talaria-notify doctor
 
 Android 的“实时进度”默认关闭。可在每台设备上单独开启，静默接收 Hermes Mobile 的 `/activity` 更新。这些更新会消耗推送配额。旧版插件仍可发送常规通知。
 
-更新：`hermes plugins update talaria-notify`。Hermes 0.23.6 会自行重新加载插件并给出提示；如果它转而要求重启，就运行 `hermes gateway restart`（单独运行的控制台也要重启）。
+更新：`hermes plugins update talaria-notify`。如果 Hermes 要求重启，就运行 `hermes gateway restart`（单独运行的控制台也要重启）。
 
 如果之前安装的是中继地址还不带令牌的版本（见 [CHANGELOG.md](../CHANGELOG.md)），更新后一定要重启 gateway，单独运行的控制台也要重启：在此之前，Hermes 交给各个应用的仍是旧地址，而更新后的中继已经不再响应这个地址。重启之后，每个配置文件都需要重新配对。Talaria 会在下次同步时自行完成；打开应用，或者把实时通知关掉再打开，则会立即完成。在设备完成配对之前，通知靠应用自己的检查送达，会晚几分钟。
 
@@ -92,7 +92,7 @@ https://github.com/0t2/hermes-talaria-notify 的 README，然后按下面的步�
 凡是会改动这台机器上 Hermes 以外内容的操作，都要先问我。
 
 1. 检查以下各项，并把结果告诉我：
-   - 你的 Hermes 版本（插件在 0.23.6 和 1.0.0 上测试过），以及
+   - 你的 Hermes 版本（插件在 1.0.0 上测试过），以及
      `hermes-mobile-app-connector` 插件是否已启用；
    - 你是直接运行在宿主机上，还是在 Docker 容器里；
    - 这台机器有没有 Tailscale（`tailscale status`）和 Docker（`docker version`）；
@@ -267,7 +267,7 @@ curl https://<machine>.<tailnet>.ts.net:8447/v1/health    # {"healthy":true,...}
 python -m pytest --no-skips    # 需要 pytest、cryptography、fastapi 和 httpx；缺少后两个时，路由测试会被跳过
 ```
 
-每个 pull request 都会在 GitHub 上运行同样的测试（`.github/workflows/test.yml`）。提交修改代码的 PR 之前，先运行 pytest，并在 Hermes 0.23.6 和 1.0.0 上测试。在每个版本上安装插件、运行 `hermes talaria-notify doctor`，再用 `hermes send -t push "test"` 向一台注册在本地推送服务器上的设备发送一条测试通知。
+每个 pull request 都会在 GitHub 上运行同样的测试（`.github/workflows/test.yml`）。提交修改代码的 PR 之前，先运行 pytest，并在 Hermes 1.0.0 上测试。安装插件、运行 `hermes talaria-notify doctor`，再用 `hermes send -t push "test"` 向一台注册在本地推送服务器上的设备发送一条测试通知。
 
 修改代码时哪些事必须保持不变，见 [AGENTS.md](../AGENTS.md)。
 

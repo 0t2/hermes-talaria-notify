@@ -59,9 +59,9 @@ Zwei Wege für den Push:
 
 **TL;DR:** Zwei Befehle auf dem Hermes-Rechner, dann ein Schalter in der App.
 
-Talaria Notify unterstützt Hermes 0.23.6 und 1.0.0 und wird mit beiden Versionen getestet. Es benötigt das aktivierte Plugin Hermes Mobile (`hermes-mobile-app-connector`). Hermes installiert und aktiviert es standardmäßig, sofern sich das Plugin herunterladen lässt.
+Talaria Notify benötigt Hermes 1.0.0 oder höher. Es benötigt das aktivierte Plugin Hermes Mobile (`hermes-mobile-app-connector`). Hermes installiert und aktiviert es standardmäßig, sofern sich das Plugin herunterladen lässt.
 
-Hermes 0.23.6 bezieht den Eintrag des Connectors aus dem online abgerufenen Plugin-Katalog, eine frische Offline-Installation hat also keinen Connector. Hermes 1.0.0 bringt den Eintrag in seinem mitgelieferten Katalog mit, muss das Plugin selbst bei einer frischen Installation aber trotzdem herunterladen.
+Hermes 1.0.0 bringt den Eintrag in seinem mitgelieferten Katalog mit, muss das Plugin selbst bei einer frischen Installation aber trotzdem herunterladen.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Danach in Talaria auf jedem Gerät: Einstellungen, Benachrichtigungen, Echtzeit-
 
 Auf Android ist **Live-Fortschritt** standardmäßig aus. Aktiviere ihn pro Gerät, um die `/activity`-Updates von Hermes Mobile lautlos zu empfangen. Sie zählen zum Push-Kontingent. Ältere Plugins senden weiterhin die üblichen Benachrichtigungen.
 
-Zum Aktualisieren: `hermes plugins update talaria-notify`. Hermes 0.23.6 lädt das Plugin selbst neu und meldet das; wird stattdessen ein Neustart verlangt, führen Sie `hermes gateway restart` aus (und starten Sie das Dashboard neu, falls Sie eines getrennt betreiben).
+Zum Aktualisieren: `hermes plugins update talaria-notify`. Wird ein Neustart verlangt, führen Sie `hermes gateway restart` aus (und starten Sie das Dashboard neu, falls Sie eines getrennt betreiben).
 
 Ein Update von einer Kopie, die installiert wurde, bevor die Adresse des Relays ein Token enthielt (siehe [CHANGELOG.md](../CHANGELOG.md)), braucht diesen Neustart immer, für das Gateway und für ein getrennt betriebenes Dashboard: Bis dahin gibt Hermes den Apps noch die alte Adresse, auf die das aktualisierte Relay nicht mehr antwortet. Nach dem Neustart muss jedes Profil neu gekoppelt werden. Talaria erledigt das bei der nächsten Synchronisierung von selbst; das Öffnen der App oder das Aus- und Wiedereinschalten der Echtzeit-Benachrichtigungen erledigt es sofort. Bis ein Gerät das getan hat, kommen Benachrichtigungen über die eigene Prüfung der App, einige Minuten später.
 
@@ -93,7 +93,7 @@ unten ab. Frag mich, bevor du etwas tust, das diesen Rechner außerhalb von Herm
 verändert.
 
 1. Prüfe und sag mir, was du gefunden hast:
-   - deine Hermes-Version (das Plugin ist mit 0.23.6 und 1.0.0 getestet) und ob das
+   - deine Hermes-Version (das Plugin ist mit 1.0.0 getestet) und ob das
      Plugin `hermes-mobile-app-connector` aktiviert ist;
    - ob du auf dem Host oder in einem Docker-Container läufst;
    - ob dieser Rechner Tailscale (`tailscale status`) und Docker (`docker version`) hat;
@@ -275,7 +275,7 @@ Bevor Sie darauf aufbauen:
 python -m pytest --no-skips    # braucht pytest, cryptography, fastapi und httpx; ohne die letzten beiden werden die Routentests übersprungen
 ```
 
-Jeder Pull Request führt dasselbe auf GitHub aus (`.github/workflows/test.yml`). Bevor Sie einen PR mit einer Codeänderung öffnen, führen Sie pytest aus und testen Sie mit Hermes 0.23.6 und 1.0.0. Installieren Sie auf jeder Version das Plugin, führen Sie `hermes talaria-notify doctor` aus und senden Sie mit `hermes send -t push "test"` eine Testbenachrichtigung an ein Gerät, das bei einem lokalen Push-Server registriert ist.
+Jeder Pull Request führt dasselbe auf GitHub aus (`.github/workflows/test.yml`). Bevor Sie einen PR mit einer Codeänderung öffnen, führen Sie pytest aus und testen Sie mit Hermes 1.0.0. Installieren Sie das Plugin, führen Sie `hermes talaria-notify doctor` aus und senden Sie mit `hermes send -t push "test"` eine Testbenachrichtigung an ein Gerät, das bei einem lokalen Push-Server registriert ist.
 
 In [AGENTS.md](../AGENTS.md) steht, was bei Änderungen am Code erhalten bleiben muss.
 

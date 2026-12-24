@@ -59,9 +59,9 @@ Two ways to carry the push:
 
 **TL;DR:** two commands on the Hermes machine, then one switch in the app.
 
-Talaria Notify supports and is tested on Hermes 0.23.6 and 1.0.0. It needs the Hermes Mobile plugin (`hermes-mobile-app-connector`) enabled. Hermes installs and enables it by default when it can download it.
+Talaria Notify requires Hermes 1.0.0 or later. It needs the Hermes Mobile plugin (`hermes-mobile-app-connector`) enabled. Hermes installs and enables it by default when it can download it.
 
-Hermes 0.23.6 gets the connector's entry from the live plugin catalog, so a fresh offline install has no connector. Hermes 1.0.0 includes the entry in its bundled catalog and still needs to download the plugin itself on a fresh install.
+Hermes 1.0.0 includes the entry in its bundled catalog and still needs to download the plugin itself on a fresh install.
 
 ```sh
 hermes plugins install 0t2/hermes-talaria-notify --enable
@@ -76,7 +76,7 @@ Then, in Talaria on each device: Settings, Notifications, Real-time notification
 
 On Android, **Live progress** is off by default. Turn it on per device to receive silent updates when Hermes Mobile sends `/activity`. They use your push quota. Older plugins still deliver regular notifications.
 
-To update: `hermes plugins update talaria-notify`. Hermes 0.23.6 reloads the plugin by itself and says so; if it asks for a restart instead, run `hermes gateway restart` (and restart the dashboard, if you run one separately).
+To update: `hermes plugins update talaria-notify`. If Hermes asks for a restart, run `hermes gateway restart` (and restart the dashboard, if you run one separately).
 
 Updating from a copy installed before the relay's address carried a token (see [CHANGELOG.md](CHANGELOG.md)) always needs that restart, of the gateway and of a dashboard run separately: until then Hermes still hands the apps the old address, which the updated relay no longer answers. After the restart each profile has to be paired again. Talaria does that by itself the next time it syncs; opening the app, or turning real-time notifications off and on, does it at once. Until a device has done so, notifications arrive by the app's own check, a few minutes late.
 
@@ -92,7 +92,7 @@ https://github.com/0t2/hermes-talaria-notify first, then work through the steps 
 Ask me before anything that changes this machine outside Hermes.
 
 1. Check, and tell me what you found:
-   - your Hermes version (the plugin is tested on 0.23.6 and 1.0.0) and whether the
+   - your Hermes version (the plugin is tested on 1.0.0) and whether the
      `hermes-mobile-app-connector` plugin is enabled;
    - whether you run on the host or inside a Docker container;
    - whether this machine has Tailscale (`tailscale status`) and Docker (`docker version`);
@@ -269,7 +269,7 @@ Before building on it:
 python -m pytest --no-skips    # needs pytest, cryptography, fastapi and httpx; without the last two the route tests are skipped
 ```
 
-Every pull request runs the same on GitHub (`.github/workflows/test.yml`). Before opening a PR with a code change, run pytest and test on Hermes 0.23.6 and 1.0.0. On each version, install the plugin, run `hermes talaria-notify doctor`, and send one test notification to a device registered against a local push server with `hermes send -t push "test"`.
+Every pull request runs the same on GitHub (`.github/workflows/test.yml`). Before opening a PR with a code change, run pytest and test on Hermes 1.0.0. Install the plugin, run `hermes talaria-notify doctor`, and send one test notification to a device registered against a local push server with `hermes send -t push "test"`.
 
 See [AGENTS.md](AGENTS.md) for what must stay true when changing the code.
 
